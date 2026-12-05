@@ -52,7 +52,7 @@ export function meanPower(x, from = 0, to = x.length) {
 
 /**
  * The gate. `reference` is either the loudest frame's mean power (a number — when the caller judges part of a clip
- * against the whole clip, as one 2 s segment against its speech span), or the frame powers themselves, whose maximum
+ * against the whole clip, as the rate windows' syllables against their speech span), or the frame powers themselves, whose maximum
  * is taken. A frame passes when its mean power is above loudest × 10^(−depthDb/10).
  *
  * A clip whose loudest frame is 0 (bit-exact digital silence) has no frame that passes — nothing in it is speech.

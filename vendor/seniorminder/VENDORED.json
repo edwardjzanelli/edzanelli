@@ -1,7 +1,7 @@
 {
   "source": "SeniorMinder",
-  "commit": "867dbe84e94e5bc573add1bb47de470160f2b7da",
-  "date": "2026-11-07T17:07:45.995Z",
+  "commit": "1b477cc42afdc47a5b4ffce01aed1c6e0fdd2dd4",
+  "date": "2026-12-05T21:18:30.666Z",
   "syncedBy": "scripts/sync-seniorminder-voice.mjs",
   "note": "Generated. Do not edit anything under vendor/seniorminder by hand; run the sync script again.",
   "benchNeeds": [
@@ -75,7 +75,7 @@
     },
     {
       "path": "packages/voice/src/AudioProcessor.js",
-      "sha256": "28f20de5506b95dfde7f47e5e7d02d29d366607ad85e873ff90970cb584947ec"
+      "sha256": "b40b1f8e0f3dfae876c0d344b65c9edffd60342f411aa35e0c217cebeb7f6f36"
     },
     {
       "path": "packages/voice/src/EnhancedProcessingService.js",
@@ -83,15 +83,19 @@
     },
     {
       "path": "packages/voice/src/LevelGate.js",
-      "sha256": "f243b790e2326df484c1f8add093991828e55ab558ed19f5da6f99b0464c00ea"
+      "sha256": "e574790507c020ad6502d6cddcea8e17491fe58778f8d6acbd8e747d3a3fa04c"
     },
     {
       "path": "packages/voice/src/MetricsCalculator.js",
-      "sha256": "4000acd02e3357f70a298ed6d074f6f2cafe912b45649206ceaa97aca0b5fd14"
+      "sha256": "9180138deae3a6371b4d64d302a568051769b6255529b885595659ad05cf3c79"
+    },
+    {
+      "path": "packages/voice/src/Pooling.js",
+      "sha256": "936a40ecdc2e4f028e013543576ed45aa4ef64e04d0f94a4a014b36c490a2095"
     },
     {
       "path": "packages/voice/src/ReliabilityFloors.js",
-      "sha256": "3e4fdaa3630246bed21872a1fc7dc50635e82a381973a6676c687814750b6d04"
+      "sha256": "e8d4a6377baf90a36acc2c863f9f7058cfa8b66fb3971f821089d6143c08b0e9"
     },
     {
       "path": "packages/voice/src/SentimentAnalyzer.js",
@@ -99,11 +103,11 @@
     },
     {
       "path": "packages/voice/src/SpeechTranscriber.js",
-      "sha256": "681101017f13d9b7345100639c4824d01d86336b5671cdc95be2f0d6b8739e1f"
+      "sha256": "d98c9bd06db33840c8015b9b1b25c17a6a7c1447f7b07ea11dff04cfcce0519e"
     },
     {
       "path": "packages/voice/src/VoiceAnalyticsService.js",
-      "sha256": "710a624ef00c0b4f950f25e6dad8bede7ef53f1ec5a11aebebcb2a398f8784be"
+      "sha256": "3094114e846c41fdb2143647500720ea294da43fa6965887642d8ad1b058db2a"
     },
     {
       "path": "packages/voice/src/WordCount.js",
@@ -119,7 +123,7 @@
     },
     {
       "path": "packages/voice/test/test-voice-browser-parity.js",
-      "sha256": "5f01cf415fce09d0bbf95f268d2d4bac0b7ec0d04d4e12714913eb07572558e3"
+      "sha256": "8d707798f87ce7cbe80e56f0648a171e49265469f8ad7bbdbb5a72c07491ae4a"
     },
     {
       "path": "scripts/build-voice-browser.mjs",
@@ -127,7 +131,7 @@
     },
     {
       "path": "scripts/voice-browser/entry.js",
-      "sha256": "3081e7a2cff13be7e2e646eaed7983396c1f586783e895d4beb1625c08d1ccda"
+      "sha256": "b8e0f9445f2e1af93e7b01b8b03676c948258f59e69c31aeed2a6f0845eb0e9a"
     },
     {
       "path": "scripts/voice-browser/package-lock.json",

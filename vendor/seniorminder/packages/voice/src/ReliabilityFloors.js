@@ -5,7 +5,7 @@
 // ══ A MEASURE THAT ISN'T RELIABLE ON THE EVIDENCE IT HAS IS NOT RECORDED (Ed's ruling, 2026-11-06) ═════════════════
 //
 // Every row-B metric names the ONE evidence it stands on (span seconds, words, voiced frames, glottal periods, volume
-// windows, centroid windows, speech segments) and the minimum of it, and applyReliabilityFloors — the one place the
+// windows, centroid windows, rate windows) and the minimum of it, and applyReliabilityFloors — the one place the
 // floors are enforced, called once by VoiceAnalyticsService.analyzeAudio — nulls exactly the metrics under their own
 // floor. Each metric is judged on its own evidence: one metric under its floor never suppresses another that meets
 // its own (Ed's addendum), so a short phrase still stores the pitch and volume its voiced frames support. A null is
@@ -42,9 +42,13 @@ export const FLOORS = Object.freeze({
     'cadence.wpm': { evidence: 'words', min: 6, tolerance: '±15 % of the rate' },   // accuracy: 28 of 29 within (Set the clock to 2pm read 5 words for 6); 4 clips at 6 words or more, all within
     'cadence.pause_duration_avg': { evidence: 'spanSeconds', min: 14.3, tolerance: '±0.10 s' },   // split-half (9)
     'cadence.speaking_time_ratio': { evidence: 'spanSeconds', min: 4.93, tolerance: '±0.10' },   // split-half (9)
-    'cadence.speech_rate_variability': { evidence: 'speechSegments', min: 14, tolerance: '±0.10 CV' },   // split-half (6 of 9 with segments)
+    // The three below were re-derived 2026-11-08 when what they measure changed (the 2 s segment CV, the Hz standard
+    // deviation and the inflection that read it needed 14 segments, 2062 and 147 voiced frames): the same split-half,
+    // the same 38 recordings, the same tolerances; the old three re-measured in the same run read 14, 2062 and 147.
+    // No pairs floor can raise them: the pair takes reach 108 voiced frames and one rate window.
+    'cadence.speech_rate_variability_windowed': { evidence: 'rateWindows', min: 26, tolerance: '±0.10 CV' },   // split-half (2 of 12 with windows): the most windows any half reached; halves still differ at 25 (0.383 vs 0.265)
     'pitch.mean_hz': { evidence: 'voicedFrames', min: 625, tolerance: '±1 semitone' },   // split-half (9)
-    'pitch.std_dev': { evidence: 'voicedFrames', min: 2062, tolerance: '±35 %' },   // split-half (2): halves of about 30 s of speech
+    'pitch.variation_st': { evidence: 'voicedFrames', min: 353, tolerance: '±35 %' },   // split-half (9); half the p10-p90 range (the MAD needed 625)
     'pitch.p5_hz': { evidence: 'voicedFrames', min: 364, tolerance: '±2 semitones' },   // split-half (9)
     'pitch.p95_hz': { evidence: 'voicedFrames', min: 701, tolerance: '±2 semitones' },   // pairs 20; raised by split-half (154.8 vs 186.5 Hz at 671)
     'pitch.p5_p95_range_hz': { evidence: 'voicedFrames', min: 448, tolerance: '±35 %' },   // split-half (9)
@@ -57,7 +61,7 @@ export const FLOORS = Object.freeze({
     'voiceQuality.spectral_centroid': { evidence: 'centroidWindows', min: 65, tolerance: '±15 %' },   // pairs 11; raised by split-half (2144 vs 2572 Hz at 63) (10)
     'voiceQuality.jitter': { evidence: 'glottalPeriods', min: 458, tolerance: '±0.01 (1 point of jitter)' },   // split-half (9)
     'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: 392, tolerance: '±0.03 (3 points of shimmer)' },   // pairs 98; raised by split-half (0.128 vs 0.181 at 385) (9)
-    'inflection': { evidence: 'voicedFrames', min: 147, tolerance: '±1 on 0-10' },   // split-half (11); also needs every input recorded (pitch.std_dev: 2062 frames)
+    'inflection': { evidence: 'voicedFrames', min: 110, tolerance: '±1 on 0-10' },   // split-half (17), on pitch.variation_st; also needs every input recorded (pitch.mean_hz: 625 frames)
     // REMOVED (Ed's ruling: a metric that reaches no floor is not computed or stored): cadence.pause_count (halves 19
     // vs 26 pauses at 29.9 s each) and cadence.pause_duration_total (5.10 vs 5.53 s) — both grow with the span, so
     // halves of any length differ by more than ±1 pause and ±0.15 s.
@@ -78,8 +82,8 @@ export const FLOORS = Object.freeze({
 export const SPEECH = Object.freeze({
     words: 2,
     voicedFrames: 10,
-    metrics: Object.freeze(['cadence.wpm', 'cadence.pause_duration_avg', 'cadence.speaking_time_ratio', 'cadence.speech_rate_variability',
-        'pitch.mean_hz', 'pitch.std_dev', 'pitch.p5_hz', 'pitch.p95_hz', 'pitch.p5_p95_range_hz',
+    metrics: Object.freeze(['cadence.wpm', 'cadence.pause_duration_avg', 'cadence.speaking_time_ratio', 'cadence.speech_rate_variability_windowed',
+        'pitch.mean_hz', 'pitch.variation_st', 'pitch.p5_hz', 'pitch.p95_hz', 'pitch.p5_p95_range_hz',
         'volume.mean_db', 'volume.std_dev', 'volume.p5_db', 'volume.p95_db', 'volume.p5_p95_range_db',
         'voiceQuality.harmonic_to_noise', 'voiceQuality.spectral_centroid', 'voiceQuality.jitter', 'voiceQuality.shimmer']),
 });
@@ -89,9 +93,9 @@ export const METRIC_PATHS = Object.freeze({
     'cadence.wpm': ['cadence', 'wpm'],
     'cadence.pause_duration_avg': ['cadence', 'pause_duration_avg'],
     'cadence.speaking_time_ratio': ['cadence', 'speaking_time_ratio'],
-    'cadence.speech_rate_variability': ['cadence', 'speech_rate_variability'],
+    'cadence.speech_rate_variability_windowed': ['cadence', 'speech_rate_variability_windowed'],
     'pitch.mean_hz': ['pitch', 'mean_hz'],
-    'pitch.std_dev': ['pitch', 'std_dev'],
+    'pitch.variation_st': ['pitch', 'variation_st'],
     'pitch.p5_hz': ['pitch', 'p5_hz'],
     'pitch.p95_hz': ['pitch', 'p95_hz'],
     'pitch.p5_p95_range_hz': ['pitch', 'p5_p95_range_hz'],
@@ -108,7 +112,97 @@ export const METRIC_PATHS = Object.freeze({
 });
 
 /** inflection_score is computed from these; it is recorded only when every one of them is (its own evidence). */
-export const INFLECTION_INPUTS = Object.freeze(['pitch.mean_hz', 'pitch.std_dev', 'voiceQuality.harmonic_to_noise', 'volume.mean_db', 'volume.std_dev']);
+export const INFLECTION_INPUTS = Object.freeze(['pitch.mean_hz', 'pitch.variation_st','voiceQuality.harmonic_to_noise', 'volume.mean_db', 'volume.std_dev']);
+
+/**
+ * DAILY POOLING (Pooling.js, Ed's ruling 2026-11-08): where each pooled metric lives in measurePooled's result. The
+ * per-answer metrics, less wpm (word rate stays per answer) and the per-answer rate variability, plus the pooled rate
+ * spread; the pause length pools as the MEDIAN pause (the pooled mean never settled), not the mean.
+ */
+export const POOLED_METRIC_PATHS = Object.freeze({
+    ...Object.fromEntries(Object.entries(METRIC_PATHS).filter(([k]) => k !== 'cadence.wpm' && k !== 'cadence.speech_rate_variability_windowed' && k !== 'cadence.pause_duration_avg')),
+    'cadence.pause_duration_median': ['cadence', 'pause_duration_median'],
+    'cadence.speech_rate_spread_words': ['cadence', 'speech_rate_spread_words'],
+});
+
+/**
+ * THE POOLED TOLERANCE, PER METRIC (Ed, 2026-11-08): the multiple of today's agreement tolerance each pooled metric's
+ * floor is taken at — 1 (today's), 1.5, 2 or 3. CHOOSING IS A ONE-LINE CHANGE HERE: POOLED_FLOORS reads its floor
+ * from POOLED_FLOOR_CURVE at this multiple. The pool is ONE local day; a metric under its floor that day is empty.
+ * Chosen 2026-11-08 (Ed): loosened where it lets most of the first senior's days clear while the band still means
+ * something (no ±35 % band at 3x; pause length stays 1x, it clears almost no day at any multiple).
+ */
+export const POOLED_TOLERANCE = Object.freeze({
+    'cadence.pause_duration_median': 1,
+    'cadence.speaking_time_ratio': 2,
+    'cadence.speech_rate_spread_words': 2,
+    'pitch.mean_hz': 2,
+    'pitch.variation_st': 1,
+    'pitch.p5_hz': 1.5,
+    'pitch.p95_hz': 1.5,
+    'pitch.p5_p95_range_hz': 1,
+    'volume.mean_db': 1,
+    'volume.std_dev': 1,
+    'volume.p5_db': 1,
+    'volume.p95_db': 1.5,
+    'volume.p5_p95_range_db': 1,
+    'voiceQuality.harmonic_to_noise': 1.5,
+    'voiceQuality.spectral_centroid': 1,
+    'voiceQuality.jitter': 1,
+    'voiceQuality.shimmer': 1.5,
+    'inflection': 1,
+});
+
+/**
+ * THE POOLED FLOORS ON THE TOLERANCE CURVE, on the pooled evidence (measurePooled's `evidence`: each count summed over
+ * the day's answers). Derived 2026-11-08 by the same alternating split-half as FLOORS, across answer-like pieces
+ * instead of 0.5 s chunks (scripts/voice-pooled-floors.mjs; the curve: scripts/voice-pooled-tolerance-curve.mjs), at
+ * 1x, 1.5x, 2x and 3x today's tolerance; 1x is the floor POOLED_FLOORS held before the curve (the script checks it).
+ * The pieces: each of the 38 recordings cut at its pauses into 3-12 s pieces (96 pieces); a speaker's pieces are one
+ * pool — the three LibriVox readers (21, 21, 25 pieces; 168-173 s each), Richard (26 pieces, 57.6 s, from several
+ * days) and the dev1 takes (3 pieces, 4.0 s). A floor at the least evidence any pool's halves reached (106 voiced
+ * frames, 49 volume windows, 23 centroid windows, 129 periods: 1.3 s) is not lower than that only because no half
+ * was shorter. Several 1x floors are higher than the per-answer floors: alternating 0.5 s chunks of one recording share
+ * its content; alternating answers do not. Pause length is the median pause; at 1x-2x it is not reached (librivox v1's
+ * whole-pool halves, 75.6 s, read 0.35 vs 0.57 s).
+ * `tolerance` is what the halves agree within at that multiple; a ±35 % tolerance at 3x (105 %) admits any two
+ * positive values.
+ */
+export const POOLED_FLOOR_CURVE = Object.freeze({
+    'cadence.pause_duration_median': { evidence: 'spanSeconds', min: { 1: Infinity, 1.5: Infinity, 2: Infinity, 3: 57.35 }, tolerance: { 1: '±0.10 s', 1.5: '±0.15 s', 2: '±0.20 s', 3: '±0.30 s' } },
+    'cadence.speaking_time_ratio': { evidence: 'spanSeconds', min: { 1: 37.69, 1.5: 27.62, 2: 20.95, 3: 4.12 }, tolerance: { 1: '±0.10', 1.5: '±0.15', 2: '±0.20', 3: '±0.30' } },
+    'cadence.speech_rate_spread_words': { evidence: 'wordGroups', min: { 1: 46, 1.5: 29, 2: 17, 3: 9 }, tolerance: { 1: '±0.10', 1.5: '±0.15', 2: '±0.20', 3: '±0.30' } },
+    'pitch.mean_hz': { evidence: 'voicedFrames', min: { 1: 2929, 1.5: 1284, 2: 428, 3: 120 }, tolerance: { 1: '±1 semitone', 1.5: '±1.5 semitones', 2: '±2 semitones', 3: '±3 semitones' } },
+    'pitch.variation_st': { evidence: 'voicedFrames', min: { 1: 1103, 1.5: 106, 2: 106, 3: 106 }, tolerance: { 1: '±35 %', 1.5: '±52.5 %', 2: '±70 %', 3: '±105 %' } },
+    'pitch.p5_hz': { evidence: 'voicedFrames', min: { 1: 2929, 1.5: 1103, 2: 802, 3: 802 }, tolerance: { 1: '±2 semitones', 1.5: '±3 semitones', 2: '±4 semitones', 3: '±6 semitones' } },
+    'pitch.p95_hz': { evidence: 'voicedFrames', min: { 1: 696, 1.5: 428, 2: 106, 3: 106 }, tolerance: { 1: '±2 semitones', 1.5: '±3 semitones', 2: '±4 semitones', 3: '±6 semitones' } },
+    'pitch.p5_p95_range_hz': { evidence: 'voicedFrames', min: { 1: 802, 1.5: 106, 2: 106, 3: 106 }, tolerance: { 1: '±35 %', 1.5: '±52.5 %', 2: '±70 %', 3: '±105 %' } },
+    'volume.mean_db': { evidence: 'volumeWindows', min: { 1: 222, 1.5: 222, 2: 49, 3: 49 }, tolerance: { 1: '±3 dB', 1.5: '±4.5 dB', 2: '±6 dB', 3: '±9 dB' } },
+    'volume.std_dev': { evidence: 'volumeWindows', min: { 1: 49, 1.5: 49, 2: 49, 3: 49 }, tolerance: { 1: '±1.5 dB', 1.5: '±2.25 dB', 2: '±3 dB', 3: '±4.5 dB' } },
+    'volume.p5_db': { evidence: 'volumeWindows', min: { 1: 108, 1.5: 49, 2: 49, 3: 49 }, tolerance: { 1: '±4 dB', 1.5: '±6 dB', 2: '±8 dB', 3: '±12 dB' } },
+    'volume.p95_db': { evidence: 'volumeWindows', min: { 1: 294, 1.5: 222, 2: 222, 3: 49 }, tolerance: { 1: '±3 dB', 1.5: '±4.5 dB', 2: '±6 dB', 3: '±9 dB' } },
+    'volume.p5_p95_range_db': { evidence: 'volumeWindows', min: { 1: 49, 1.5: 49, 2: 49, 3: 49 }, tolerance: { 1: '±4 dB', 1.5: '±6 dB', 2: '±8 dB', 3: '±12 dB' } },
+    'voiceQuality.harmonic_to_noise': { evidence: 'voicedFrames', min: { 1: 1103, 1.5: 120, 2: 106, 3: 106 }, tolerance: { 1: '±2 dB', 1.5: '±3 dB', 2: '±4 dB', 3: '±6 dB' } },
+    'voiceQuality.spectral_centroid': { evidence: 'centroidWindows', min: { 1: 83, 1.5: 23, 2: 23, 3: 23 }, tolerance: { 1: '±15 %', 1.5: '±22.5 %', 2: '±30 %', 3: '±45 %' } },
+    'voiceQuality.jitter': { evidence: 'glottalPeriods', min: { 1: 233, 1.5: 129, 2: 129, 3: 129 }, tolerance: { 1: '±0.01', 1.5: '±0.015', 2: '±0.02', 3: '±0.03' } },
+    'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: { 1: 1453, 1.5: 129, 2: 129, 3: 129 }, tolerance: { 1: '±0.03', 1.5: '±0.045', 2: '±0.06', 3: '±0.09' } },
+    // inflection's own floor; it is also recorded only when every input is (pitch.mean_hz is the long one)
+    'inflection': { evidence: 'voicedFrames', min: { 1: 106, 1.5: 106, 2: 106, 3: 106 }, tolerance: { 1: '±1 on 0-10', 1.5: '±1.5 on 0-10', 2: '±2 on 0-10', 3: '±3 on 0-10' } },
+});
+
+/** The pooled floors in force: each metric's floor on the curve at its POOLED_TOLERANCE. */
+export const POOLED_FLOORS = Object.freeze(Object.fromEntries(Object.entries(POOLED_FLOOR_CURVE).map(([m, c]) => {
+    const k = POOLED_TOLERANCE[m];
+    if (!(k in c.min)) throw new Error(`POOLED_TOLERANCE ${m}: ${k}x is not on the curve (${Object.keys(c.min).join(', ')})`);
+    return [m, Object.freeze({ evidence: c.evidence, min: c.min[k], tolerance: c.tolerance[k], scale: k })];
+})));
+
+/** The real-speech rule on a pool: the same SPEECH, over the pooled words and voiced frames, for the pooled span metrics. */
+export const POOLED_SPEECH = Object.freeze({
+    words: SPEECH.words,
+    voicedFrames: SPEECH.voicedFrames,
+    metrics: Object.freeze([...SPEECH.metrics.filter((m) => m in POOLED_METRIC_PATHS), 'cadence.pause_duration_median', 'cadence.speech_rate_spread_words']),
+});
 
 /** A floor's minimum as it is written into the analysis (JSON has no Infinity). */
 const needOf = (floor) => (Number.isFinite(floor.min) ? floor.min : 'not reached (no floor on the measured speech)');
@@ -124,20 +218,28 @@ const set = (o, p, v) => { let t = o; for (const k of p.slice(0, -1)) t = t[k] ?
  * A span metric (SPEECH.metrics) that meets its floor is still nulled when the clip is not real speech (SPEECH).
  * @param {object} [floors] - FLOORS (a pin may pass its own)
  * @param {object} [speech] - SPEECH (a pin may pass its own)
+ * @param {object} [paths] - METRIC_PATHS; POOLED_METRIC_PATHS for a pool (measurePooled)
+ * @param {{absentIsFloored?: boolean}} [opts] - absentIsFloored: a metric with no reading is FLOORED, listed with its
+ *   evidence, rather than skipped. A pool sets it (Ed's ruling, 2026-11-08): a day with no evidence for a metric
+ *   never cleared its floor, so it is stored as floored, never as a bare null. The per-answer path keeps the default.
  * @returns {{result: object, floored: Array<{metric: string, evidence: string, have: number|string|null, need: number|string}>}}
  */
-export function applyReliabilityFloors(raw, floors = FLOORS, speech = SPEECH) {
+export function applyReliabilityFloors(raw, floors = FLOORS, speech = SPEECH, paths = METRIC_PATHS, { absentIsFloored = false } = {}) {
     const result = structuredClone(raw);
     const ev = raw.evidence || {};
     const floored = [];
     // real speech, for the span metrics: enough words, or enough voiced frames
     const isSpeech = (Number.isFinite(ev.words) && ev.words >= speech.words) || (Number.isFinite(ev.voicedFrames) && ev.voicedFrames >= speech.voicedFrames);
-    for (const [metric, path] of Object.entries(METRIC_PATHS)) {
+    for (const [metric, path] of Object.entries(paths)) {
         if (metric === 'inflection') continue;
         const floor = floors[metric];
         const value = get(result, path);
-        if (value == null || !floor) continue;
+        if (!floor) continue;
         const have = ev[floor.evidence];
+        if (value == null) {
+            if (absentIsFloored) floored.push({ metric, evidence: floor.evidence, have: Number.isFinite(have) ? have : null, need: needOf(floor) });
+            continue;
+        }
         if (!(Number.isFinite(have) && have >= floor.min)) {
             set(result, path, null);
             floored.push({ metric, evidence: floor.evidence, have: Number.isFinite(have) ? have : null, need: needOf(floor) });
@@ -149,7 +251,7 @@ export function applyReliabilityFloors(raw, floors = FLOORS, speech = SPEECH) {
     }
     // inflection_score: its own floor, and every input recorded
     if (result.inflection != null) {
-        const missing = INFLECTION_INPUTS.filter((m) => get(result, METRIC_PATHS[m]) == null);
+        const missing = INFLECTION_INPUTS.filter((m) => get(result, paths[m]) == null);
         const floor = floors.inflection;
         const have = floor ? ev[floor.evidence] : null;
         if (missing.length || (floor && !(Number.isFinite(have) && have >= floor.min))) {
@@ -157,6 +259,12 @@ export function applyReliabilityFloors(raw, floors = FLOORS, speech = SPEECH) {
             floored.push({ metric: 'inflection', evidence: missing.length ? `inputs (${missing.join(', ')})` : floor.evidence,
                 have: missing.length ? null : have, need: floor ? needOf(floor) : null });
         }
+    } else if (absentIsFloored && 'inflection' in paths) {
+        const missing = INFLECTION_INPUTS.filter((m) => get(result, paths[m]) == null);
+        const floor = floors.inflection;
+        const have = floor ? ev[floor.evidence] : null;
+        floored.push({ metric: 'inflection', evidence: missing.length ? `inputs (${missing.join(', ')})` : (floor ? floor.evidence : 'no reading'),
+            have: missing.length ? null : (Number.isFinite(have) ? have : null), need: floor ? needOf(floor) : null });
     }
     return { result, floored };
 }

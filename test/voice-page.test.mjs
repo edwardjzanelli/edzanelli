@@ -10,14 +10,14 @@ const RATE = 16000;   // the fake AudioContext's rate, so the resampler passes t
 
 const MEASUREMENT = {
   metrics: {
-    cadence: { wpm: 152, pause_duration_avg: 0.33, speech_rate_variability: 0.21, speaking_time_ratio: 0.733 },
-    pitch: { mean_hz: 120.4, std_dev: 11.2, p5_hz: 108.2, p95_hz: 131.9, p5_p95_range_hz: 23.7 },
+    cadence: { wpm: 152, pause_duration_avg: 0.33, speech_rate_variability_windowed: 0.21, speaking_time_ratio: 0.733 },
+    pitch: { mean_hz: 120.4, variation_st: 1.6, p5_hz: 108.2, p95_hz: 131.9, p5_p95_range_hz: 23.7 },
     volume: { mean_db: -23.9, std_dev: 4.3, p5_db: -34.3, p95_db: -21.2, p5_p95_range_db: 13.1 },
     voiceQuality: { harmonic_to_noise: 32.7, spectral_centroid: 678, jitter: 0.0123, shimmer: 0.027 },
     inflection: 0.093,
   },
   floored: [],
-  evidence: { spanFound: true, spanSeconds: 19.98, words: 16, speechSegments: 9, voicedFrames: 3000 },
+  evidence: { spanFound: true, spanSeconds: 19.98, words: 16, rateWindows: 9, voicedFrames: 3000 },
 };
 
 class FakeElement {

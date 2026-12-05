@@ -3,7 +3,7 @@
 // ==================================================
 import { AppLogger } from '@seniorminder/logger';
 
-import { countSyllables, speechSpanOf, syllableFramePowers } from './AudioProcessor.js';
+import { speechSpanOf, syllableFramePowers, syllableOnsets } from './AudioProcessor.js';
 import { DEPTH_DB, MIN_RUN_MS, levelGate, meanPower } from './LevelGate.js';
 import { VoiceConstants } from './utils/Constants.js';
 
@@ -17,8 +17,14 @@ const { AUDIO, PITCH } = VoiceConstants;
  * 0-10 volume term is the same number it always was.
  */
 const INFLECTION_VOLUME_FLOOR_DB = 96;
+/**
+ * speech_rate_variability_windowed: a speech stretch is read in windows of this length, and a stretch's last window
+ * is kept only when it is at least RATE_WINDOW_MIN_SECONDS long.
+ */
+const RATE_WINDOW_SECONDS = 1;
+const RATE_WINDOW_MIN_SECONDS = 0.5;
 /** r is capped here before 10·log10(r / (1 − r)), so a noiseless frame reads 40 dB instead of infinity. */
-const HNR_MAX_R = 0.9999;
+export const HNR_MAX_R = 0.9999;
 /**
  * The pitch frame: three periods of the lowest F0 searched (PITCH.MIN_FREQ), since estimatePitchForWindow only trusts
  * a period that fits three times — 800 samples (50 ms) at 60 Hz. The hop stays 7.5 ms.
@@ -118,6 +124,50 @@ export function magnitudeSpectrumFft(x) {
     return out;
 }
 
+/**
+ * WHICH ROBUST SPREAD pitch.variation_st IS: 'mad' (the median absolute deviation of the semitones) or 'half_p10_p90'
+ * (half the distance from their 10th to their 90th percentile). Both were derived on the 38 split-half recordings
+ * (scripts/voice-health-floors.mjs, ReliabilityFloors, 2026-11-08): half the p10-p90 range agreed between halves
+ * from 353 voiced frames, the MAD from 625 (both at the same ±35 %), so it is the half range.
+ */
+export const PITCH_SPREAD_STATISTIC = 'half_p10_p90';
+
+/**
+ * PITCH VARIATION IN SEMITONES FROM THE SPEAKER'S OWN MEDIAN. Each voiced frame's F0 becomes st = 12·log2(f / median
+ * f), so the reading is the same for a low voice and a high one moving by the same musical interval, and its spread
+ * is robust: 'mad' — median |st| (the median of st is 0 by construction, so this is the median absolute deviation);
+ * 'half_p10_p90' — (p90(st) − p10(st)) / 2. One frame an octave off moves neither. Pure.
+ * @param {number[]} pitchValues - voiced frames' F0 in Hz, at least one.
+ * @param {'mad'|'half_p10_p90'} [statistic]
+ * @returns {number} semitones.
+ */
+export function pitchSpreadSemitones(pitchValues, statistic = PITCH_SPREAD_STATISTIC) {
+    const median = percentile(pitchValues, 50);
+    const st = pitchValues.map((f) => 12 * Math.log2(f / median));
+    if (statistic === 'mad') return percentile(st.map(Math.abs), 50);
+    if (statistic === 'half_p10_p90') return (percentile(st, 90) - percentile(st, 10)) / 2;
+    throw new Error(`pitchSpreadSemitones: unknown statistic ${statistic}`);
+}
+
+/**
+ * THE INFLECTION SCORE from its four readings. Pure.
+ *   P = clamp(100·(2^(variationSt/12) − 1), 0, 10) — the semitone spread as the share of F0 it spans, in the place
+ *       the Hz standard deviation over the mean (σ/μ·100) stood; nothing else changed.
+ *   Q = 10 / (1 + 10^(−HNR/10)) — the harmonic share of the power.
+ *   V = clamp(100·σdB / (μdBFS + 96), 0, 10) — INFLECTION_VOLUME_FLOOR_DB.
+ *   I = max(0, round1(0.5·P + 0.3·Q + 0.2·V)).
+ * @returns {number} 0..10, one decimal.
+ */
+export function inflectionScoreOf({ variationSt, hnrDb, volumeMeanDb, volumeStdDb }) {
+    const pitchVariationScore = Math.max(0, Math.min(10, (2 ** (variationSt / 12) - 1) * 100));
+    const voiceQualityVariation = 10 / (1 + 10 ** (-hnrDb / 10));
+    const volumeAboveFloor = volumeMeanDb + INFLECTION_VOLUME_FLOOR_DB;
+    const volumeVariationScore = volumeAboveFloor > 0 ?
+        Math.max(0, Math.min(10, (volumeStdDb / volumeAboveFloor) * 100)) : 0;
+    const inflectionScore = (pitchVariationScore * 0.5 + voiceQualityVariation * 0.3 + volumeVariationScore * 0.2);
+    return Math.max(0, Math.round(inflectionScore * 10) / 10);
+}
+
 export class MetricsCalculator {
     /**
      * Initializes the calculator with the project-wide sample rate from VoiceConstants.
@@ -150,21 +200,25 @@ export class MetricsCalculator {
             return {
                 wpm: null,
                 pause_duration_avg: null,
-                speech_rate_variability: null,
+                speech_rate_variability_windowed: null,
                 speaking_time_ratio: null,
-                speech_segments: 0
+                rate_windows: 0
             };
         }
-
-        // Words per minute from a transcript's words (WordCount.wordCountOf) — never estimated. No words, no wpm.
-        const wpm = Number.isFinite(wordCount) ? Math.round((wordCount * 60) / speechDuration) : null;
 
         // Analyze pauses in the audio data
         const pauseAnalysis = this.analyzePauses(audioData, speechStart, speechEnd);
 
-        // Calculate speech rate variability (how consistent the speaking rate is); null = fewer than two segments with speech
-        const segmentRates = this.speechSegmentRates(audioData, speechStart, speechEnd);
-        const speechRateVariability = this.calculateSpeechRateVariability(audioData, speechStart, speechEnd);
+        // Words per minute from a transcript's words (WordCount.wordCountOf) — never estimated. No words, no wpm.
+        // THE DIVISOR IS SPEECH-ACTIVE TIME (Ed's ruling): the span less the pauses inside it — the same pauses, by the
+        // same detector, that speaking_time_ratio takes out of the span. A pause is not speaking; dividing by the whole
+        // span read a man who stops to think as a slow talker. No active time, no wpm.
+        const activeSeconds = speechDuration - pauseAnalysis.totalDuration;
+        const wpm = Number.isFinite(wordCount) && activeSeconds > 0 ? Math.round((wordCount * 60) / activeSeconds) : null;
+
+        // Speech rate variability over 1 s windows inside the speech stretches; null = fewer than two windows
+        const rateWindows = this.speechRateWindows(audioData, speechStart, speechEnd);
+        const speechRateVariability = this.calculateSpeechRateVariabilityWindowed(audioData, speechStart, speechEnd);
 
         // Active speech time over the speech span (the pause detector inside the span)
         const speakingTimeRatio = this.calculateSpeakingTimeRatio(audioData, speechStart, speechEnd);
@@ -177,10 +231,10 @@ export class MetricsCalculator {
         return {
             wpm: wpm,
             pause_duration_avg: Number(pauseAnalysis.avgDuration.toFixed(2)),
-            speech_rate_variability: speechRateVariability === null ? null : Number(speechRateVariability.toFixed(3)),
+            speech_rate_variability_windowed: speechRateVariability === null ? null : Number(speechRateVariability.toFixed(3)),
             speaking_time_ratio: speakingTimeRatio === null ? null : Number(speakingTimeRatio.toFixed(3)),
-            // evidence, not a metric: the 2 s segments of the span with speech (ReliabilityFloors)
-            speech_segments: segmentRates.length
+            // evidence, not a metric: the rate windows (1 s, or a stretch's last 0.5-1 s) the variability read (ReliabilityFloors)
+            rate_windows: rateWindows.length
         };
     }
 
@@ -217,7 +271,7 @@ export class MetricsCalculator {
         const speechData = audioData.slice(startSample, endSample);
         
         if (speechData.length === 0) {
-            return { count: 0, totalDuration: 0, avgDuration: 0 };
+            return { count: 0, totalDuration: 0, avgDuration: 0, intervals: [], spanSeconds: 0 };
         }
         
         // 10 ms windows' mean power; a pause is a window that is not speech (LevelGate, DEPTH_DB.SPEECH: under 5% of
@@ -230,13 +284,14 @@ export class MetricsCalculator {
         }
 
         if (energyValues.length === 0) {
-            return { count: 0, totalDuration: 0, avgDuration: 0 };
+            return { count: 0, totalDuration: 0, avgDuration: 0, intervals: [], spanSeconds: speechData.length / this.sampleRate };
         }
 
         const speech = levelGate(energyValues, DEPTH_DB.SPEECH);
 
-        // Find pause segments
+        // Find pause segments (durations; intervals: [start, end] seconds from the span's start)
         const pauses = [];
+        const intervals = [];
         let pauseStart = -1;
 
         for (let i = 0; i < energyValues.length; i++) {
@@ -254,6 +309,7 @@ export class MetricsCalculator {
                     // Only count pauses longer than MIN_RUN_MS (100 ms)
                     if (pauseDuration > MIN_RUN_MS / 1000) {
                         pauses.push(pauseDuration);
+                        intervals.push([pauseStart, timeSeconds]);
                     }
                     pauseStart = -1;
                 }
@@ -265,6 +321,7 @@ export class MetricsCalculator {
             const pauseDuration = (speechData.length / this.sampleRate) - pauseStart;
             if (pauseDuration > MIN_RUN_MS / 1000) {
                 pauses.push(pauseDuration);
+                intervals.push([pauseStart, speechData.length / this.sampleRate]);
             }
         }
         
@@ -276,66 +333,77 @@ export class MetricsCalculator {
         return {
             count: pauses.length,
             totalDuration: totalPauseDuration,
-            avgDuration: avgPauseDuration
+            avgDuration: avgPauseDuration,
+            intervals,
+            spanSeconds: speechData.length / this.sampleRate
         };
     }
 
     /**
-     * The speaking rate of each 2 s segment of the speech span: ITS OWN syllable count (countSyllables, the one
-     * syllable detector) per second; a segment with no syllables is no speech and is left out. Their count is the
-     * evidence speech_rate_variability is floored on (ReliabilityFloors).
-     * @returns {number[]} syllables per second of each segment with speech.
+     * THE SPEECH STRETCHES: the span with its pauses (analyzePauses, the one pause detector) taken out — each a
+     * maximal run between two pauses, or between a pause and the span's edge. Dips under MIN_RUN_MS are not pauses,
+     * so they stay inside a stretch.
+     * @returns {Array<[number, number]>} [start, end] in seconds of the clip, in order.
      */
-    speechSegmentRates(audioData, speechStart, speechEnd) {
-        // Divide speech into segments and calculate rate for each
-        const segmentDuration = 2.0; // 2-second segments
-        const speechDuration = speechEnd - speechStart;
-        if (!(speechDuration >= segmentDuration)) return [];
-
-        const numSegments = Math.floor(speechDuration / segmentDuration);
-        const segmentRates = [];
-
-        // Convert to sample indices
-        const startSample = Math.floor(speechStart * this.sampleRate);
-        const segmentSamples = Math.floor(segmentDuration * this.sampleRate);
-        // Every segment is judged against the WHOLE speech span's loudest window, never its own: a segment of room
-        // tone judged against itself would find its own loudest hiss a syllable.
-        const spanPowers = syllableFramePowers(audioData.subarray(startSample, Math.floor(speechEnd * this.sampleRate)), this.sampleRate);
-        const loudest = levelGate(spanPowers, DEPTH_DB.SYLLABLE).loudest;
-
-        for (let i = 0; i < numSegments; i++) {
-            const segmentStartSample = startSample + (i * segmentSamples);
-            const segmentEndSample = Math.min(segmentStartSample + segmentSamples, audioData.length);
-            const segmentData = audioData.slice(segmentStartSample, segmentEndSample);
-
-            const syllables = countSyllables(segmentData, this.sampleRate, { loudest });
-            if (syllables > 0) {
-                segmentRates.push(syllables / segmentDuration);
-            }
+    speechStretches(audioData, speechStart, speechEnd) {
+        const p = this.analyzePauses(audioData, speechStart, speechEnd);
+        const origin = Math.floor(speechStart * this.sampleRate) / this.sampleRate;
+        const out = [];
+        let from = 0;
+        for (const [a, b] of p.intervals) {
+            if (a > from) out.push([origin + from, origin + a]);
+            from = b;
         }
-        return segmentRates;
+        if (p.spanSeconds > from) out.push([origin + from, origin + p.spanSeconds]);
+        return out;
     }
 
     /**
-     * Speech rate variability: the coefficient of variation of speechSegmentRates.
-     * @returns {number|null} CV; null when fewer than two segments have speech — nothing is stored, never a 0.
+     * THE RATE WINDOWS (speech_rate_variability_windowed). Each speech stretch (speechStretches) is cut from its start
+     * into consecutive RATE_WINDOW_SECONDS (1 s) windows; what is left at its end is a window of its own when it is at
+     * least RATE_WINDOW_MIN_SECONDS (0.5 s), and dropped when shorter. A window never crosses a pause: it lies inside
+     * one stretch. Its rate is the syllables that OPEN inside it (syllableOnsets, the one syllable detector, run once
+     * over the whole span and judged against the span's loudest window, so a syllable is counted once even when it
+     * runs over a window's edge) per second of the window. A window with no onset is read as 0: it is speech by the
+     * pause detector, a held sound with no new syllable. The windows' count is the evidence the variability is floored
+     * on (ReliabilityFloors).
+     * @returns {number[]} syllables per second of each window, in order.
      */
-    calculateSpeechRateVariability(audioData, speechStart, speechEnd) {
-        const METHOD_NAME = 'calculateSpeechRateVariability';
-        const segmentRates = this.speechSegmentRates(audioData, speechStart, speechEnd);
-
-        if (segmentRates.length < 2) {
-            return null;
+    speechRateWindows(audioData, speechStart, speechEnd) {
+        if (!(speechEnd > speechStart)) return [];
+        const startSample = Math.floor(speechStart * this.sampleRate);
+        const span = audioData.subarray(startSample, Math.floor(speechEnd * this.sampleRate));
+        if (!span.length) return [];
+        const origin = startSample / this.sampleRate;
+        const powers = syllableFramePowers(span, this.sampleRate);
+        const onsets = syllableOnsets(span, this.sampleRate, { loudest: levelGate(powers, DEPTH_DB.SYLLABLE).loudest })
+            .map((k) => origin + k * AUDIO.SYLLABLE_WINDOW_MS / 1000);
+        const rates = [];
+        for (const [a, b] of this.speechStretches(audioData, speechStart, speechEnd)) {
+            for (let w = a; w < b; w += RATE_WINDOW_SECONDS) {
+                const end = Math.min(b, w + RATE_WINDOW_SECONDS), len = end - w;
+                if (len < RATE_WINDOW_MIN_SECONDS - 1e-9) break;
+                let n = 0;
+                for (const t of onsets) if (t >= w && t < end) n++;
+                rates.push(n / len);
+            }
         }
+        return rates;
+    }
 
-        // Calculate coefficient of variation
-        const meanRate = segmentRates.reduce((sum, rate) => sum + rate, 0) / segmentRates.length;
-        const variance = segmentRates.reduce((sum, rate) => sum + Math.pow(rate - meanRate, 2), 0) / segmentRates.length;
-        const stdDev = Math.sqrt(variance);
-        const coefficientOfVariation = meanRate > 0 ? stdDev / meanRate : 0;
-
-        AppLogger.debug(MODULE_NAME, METHOD_NAME, `Speech rate variability: ${coefficientOfVariation.toFixed(3)} (CV)`);
-
+    /**
+     * Speech rate variability, windowed: the coefficient of variation (population standard deviation over the mean)
+     * of speechRateWindows.
+     * @returns {number|null} CV; null when there are fewer than two windows — nothing is stored, never a 0.
+     */
+    calculateSpeechRateVariabilityWindowed(audioData, speechStart, speechEnd) {
+        const METHOD_NAME = 'calculateSpeechRateVariabilityWindowed';
+        const rates = this.speechRateWindows(audioData, speechStart, speechEnd);
+        if (rates.length < 2) return null;
+        const meanRate = rates.reduce((sum, rate) => sum + rate, 0) / rates.length;
+        const variance = rates.reduce((sum, rate) => sum + Math.pow(rate - meanRate, 2), 0) / rates.length;
+        const coefficientOfVariation = meanRate > 0 ? Math.sqrt(variance) / meanRate : 0;
+        AppLogger.debug(MODULE_NAME, METHOD_NAME, `Speech rate variability (windowed): ${coefficientOfVariation.toFixed(3)} (CV over ${rates.length} windows)`);
         return coefficientOfVariation;
     }
 
@@ -546,7 +614,7 @@ export class MetricsCalculator {
         
         if (pitchValues.length < 3) {
             AppLogger.warn(MODULE_NAME, METHOD_NAME, 'Not enough pitch data');
-            return { mean_hz: null, std_dev: null, p5_hz: null, p95_hz: null, p5_p95_range_hz: null, sample_count: pitchValues.length };
+            return { mean_hz: null, variation_st: null, p5_hz: null, p95_hz: null, p5_p95_range_hz: null, sample_count: pitchValues.length };
         }
 
         // ROBUST PERCENTILES, NOT EXTREMES (Ed's ruling, 2026-11-06): min and max were single frames, which no amount
@@ -554,15 +622,14 @@ export class MetricsCalculator {
         const pitchP5 = percentile(pitchValues, 5);
         const pitchP95 = percentile(pitchValues, 95);
         const pitchMean = pitchValues.reduce((sum, p) => sum + p, 0) / pitchValues.length;
-        const pitchStdDev = Math.sqrt(
-            pitchValues.reduce((sum, p) => sum + Math.pow(p - pitchMean, 2), 0) / pitchValues.length
-        );
+        // PITCH VARIATION IN SEMITONES FROM THE SPEAKER'S OWN MEDIAN (pitchSpreadSemitones), replacing the Hz standard deviation.
+        const variationSt = pitchSpreadSemitones(pitchValues);
 
-        AppLogger.debug(MODULE_NAME, METHOD_NAME, `Pitch: Mean=${pitchMean.toFixed(1)}Hz, StdDev=${pitchStdDev.toFixed(1)}Hz, P5-P95=${pitchP5.toFixed(1)}-${pitchP95.toFixed(1)}Hz`);
+        AppLogger.debug(MODULE_NAME, METHOD_NAME, `Pitch: Mean=${pitchMean.toFixed(1)}Hz, Variation=${variationSt.toFixed(2)} st (${PITCH_SPREAD_STATISTIC}), P5-P95=${pitchP5.toFixed(1)}-${pitchP95.toFixed(1)}Hz`);
 
         return {
             mean_hz: Number(pitchMean.toFixed(1)),
-            std_dev: Number(pitchStdDev.toFixed(1)),
+            variation_st: Number(variationSt.toFixed(2)),
             p5_hz: Number(pitchP5.toFixed(1)),
             p95_hz: Number(pitchP95.toFixed(1)),
             p5_p95_range_hz: Number((pitchP95 - pitchP5).toFixed(1)),
@@ -876,8 +943,8 @@ export class MetricsCalculator {
 
     /**
      * Calculate average spectral centroid using existing methods.
-     * @returns {{hz: number|null, windows: number}} the mean centroid over the 1024-sample windows that have one, and
-     *   how many did (its evidence, ReliabilityFloors); hz null when none did
+     * @returns {{hz: number|null, windows: number, values: number[]}} the mean centroid over the 1024-sample windows that
+     *   have one, how many did (its evidence, ReliabilityFloors), and each one's centroid; hz null when none did
      */
     calculateAverageSpectralCentroid(audioData, voiced = null) {
         const METHOD_NAME = 'calculateAverageSpectralCentroid';
@@ -885,6 +952,7 @@ export class MetricsCalculator {
         const windowSize = Math.min(1024, audioData.length);
         let totalCentroid = 0;
         let windowCount = 0;
+        const values = [];   // each counted window's centroid: the units daily pooling averages (Pooling.js)
         // voiced: the samples a voiced frame covers (frames index into this same buffer); no list, every window counts
         let covered = null;
         if (voiced) {
@@ -903,6 +971,7 @@ export class MetricsCalculator {
             if (centroid > 0) {
                 totalCentroid += centroid;
                 windowCount++;
+                values.push(centroid);
             }
         }
         
@@ -910,7 +979,7 @@ export class MetricsCalculator {
         
         AppLogger.debug(MODULE_NAME, METHOD_NAME, `Average spectral centroid: ${avgCentroid === null ? 'n/a' : avgCentroid.toFixed(0)}Hz (${windowCount} windows)`);
         
-        return { hz: avgCentroid, windows: windowCount };
+        return { hz: avgCentroid, windows: windowCount, values };
     }
 
     /**
@@ -925,24 +994,10 @@ export class MetricsCalculator {
     calculateHarmonicToNoiseRatio(audioData) {
         const METHOD_NAME = 'calculateHarmonicToNoiseRatio';
 
-        const frames = this.voicedFrames(audioData);
+        const rs = this.harmonicCorrelations(audioData);
         let sumR = 0;
-        let count = 0;
-        for (const { window, pitch } of frames) {
-            const period = Math.round(this.sampleRate / pitch);
-            if (period <= 0 || period >= window.length) continue;
-            let mean = 0;
-            for (let i = 0; i < window.length; i++) mean += window[i];
-            mean /= window.length;
-            let cross = 0, e1 = 0, e2 = 0;
-            for (let i = 0; i + period < window.length; i++) {
-                const a = window[i] - mean, b = window[i + period] - mean;
-                cross += a * b; e1 += a * a; e2 += b * b;
-            }
-            if (e1 <= 0 || e2 <= 0) continue;
-            sumR += cross / Math.sqrt(e1 * e2);
-            count++;
-        }
+        for (const r of rs) sumR += r;
+        const count = rs.length;
         if (count === 0) {
             AppLogger.debug(MODULE_NAME, METHOD_NAME, 'No voiced frames for harmonic-to-noise ratio');
             return null;
@@ -954,6 +1009,31 @@ export class MetricsCalculator {
         AppLogger.debug(MODULE_NAME, METHOD_NAME, `Harmonic-to-noise ratio: ${hnrDb.toFixed(1)} dB (mean r ${r.toFixed(4)}, ${count} voiced frames)`);
 
         return hnrDb;
+    }
+
+    /**
+     * Each voiced frame's normalized autocorrelation r at its own pitch period (calculateHarmonicToNoiseRatio averages
+     * them); a frame whose period does not fit, or with no energy, has none. The units daily pooling averages.
+     * @param {Float32Array} audioData
+     * @returns {number[]} r per frame, in time order.
+     */
+    harmonicCorrelations(audioData) {
+        const out = [];
+        for (const { window, pitch } of this.voicedFrames(audioData)) {
+            const period = Math.round(this.sampleRate / pitch);
+            if (period <= 0 || period >= window.length) continue;
+            let mean = 0;
+            for (let i = 0; i < window.length; i++) mean += window[i];
+            mean /= window.length;
+            let cross = 0, e1 = 0, e2 = 0;
+            for (let i = 0; i + period < window.length; i++) {
+                const a = window[i] - mean, b = window[i + period] - mean;
+                cross += a * b; e1 += a * a; e2 += b * b;
+            }
+            if (e1 <= 0 || e2 <= 0) continue;
+            out.push(cross / Math.sqrt(e1 * e2));
+        }
+        return out;
     }
 
     /**
@@ -1038,18 +1118,11 @@ export class MetricsCalculator {
      */
     calculateJitter(audioData, marks = this.periodMarks(audioData)) {
         const METHOD_NAME = 'calculateJitter';
-        const minP = this.sampleRate / PITCH.MAX_FREQ, maxP = this.sampleRate / PITCH.MIN_FREQ;
-        let periods = 0, periodSum = 0, pairs = 0, diffSum = 0;
-        for (const run of marks) {
-            let prev = null;
-            for (let k = 1; k < run.length; k++) {
-                const P = run[k].pos - run[k - 1].pos;
-                if (P < minP || P > maxP) { prev = null; continue; }
-                periods++; periodSum += P;
-                if (prev !== null && Math.max(P, prev) / Math.min(P, prev) <= PERIOD_FACTOR) { pairs++; diffSum += Math.abs(P - prev); }
-                prev = P;
-            }
-        }
+        const u = this.periodPairs(marks);
+        const periods = u.periods.length, pairs = u.diffs.length;
+        let periodSum = 0, diffSum = 0;
+        for (const P of u.periods) periodSum += P;
+        for (const d of u.diffs) diffSum += d;
         if (periods < 3 || pairs < 1) {
             AppLogger.debug(MODULE_NAME, METHOD_NAME, 'Not enough glottal periods for jitter calculation');
             return null;
@@ -1057,6 +1130,48 @@ export class MetricsCalculator {
         const jitter = (diffSum / pairs) / (periodSum / periods);
         AppLogger.debug(MODULE_NAME, METHOD_NAME, `Jitter (local): ${jitter.toFixed(4)} (${periods} periods, ${pairs} pairs)`);
         return jitter;
+    }
+
+    /**
+     * The glottal periods (samples) calculateJitter counts and the |difference| of each consecutive pair it counts — the
+     * units daily pooling reads. Pairs lie inside one voiced run, so a pair never spans two runs (or two answers).
+     * @param {Array} marks - periodMarks(...)
+     * @returns {{periods: number[], diffs: number[]}}
+     */
+    periodPairs(marks) {
+        const minP = this.sampleRate / PITCH.MAX_FREQ, maxP = this.sampleRate / PITCH.MIN_FREQ;
+        const periods = [], diffs = [];
+        for (const run of marks) {
+            let prev = null;
+            for (let k = 1; k < run.length; k++) {
+                const P = run[k].pos - run[k - 1].pos;
+                if (P < minP || P > maxP) { prev = null; continue; }
+                periods.push(P);
+                if (prev !== null && Math.max(P, prev) / Math.min(P, prev) <= PERIOD_FACTOR) diffs.push(Math.abs(P - prev));
+                prev = P;
+            }
+        }
+        return { periods, diffs };
+    }
+
+    /**
+     * The cycle peak amplitudes calculateShimmer counts and the |difference| of each consecutive pair it counts — the
+     * units daily pooling reads; pairs never span two voiced runs.
+     * @param {Array} marks - periodMarks(...)
+     * @returns {{amps: number[], diffs: number[]}}
+     */
+    amplitudePairs(marks) {
+        const amps = [], diffs = [];
+        for (const run of marks) {
+            let prev = null;
+            for (const { amp } of run) {
+                if (!(amp > 0)) { prev = null; continue; }
+                amps.push(amp);
+                if (prev !== null && Math.max(amp, prev) / Math.min(amp, prev) <= AMPLITUDE_FACTOR) diffs.push(Math.abs(amp - prev));
+                prev = amp;
+            }
+        }
+        return { amps, diffs };
     }
 
     /**
@@ -1073,16 +1188,11 @@ export class MetricsCalculator {
      */
     calculateShimmer(audioData, marks = this.periodMarks(audioData)) {
         const METHOD_NAME = 'calculateShimmer';
-        let peaks = 0, ampSum = 0, pairs = 0, diffSum = 0;
-        for (const run of marks) {
-            let prev = null;
-            for (const { amp } of run) {
-                if (!(amp > 0)) { prev = null; continue; }
-                peaks++; ampSum += amp;
-                if (prev !== null && Math.max(amp, prev) / Math.min(amp, prev) <= AMPLITUDE_FACTOR) { pairs++; diffSum += Math.abs(amp - prev); }
-                prev = amp;
-            }
-        }
+        const u = this.amplitudePairs(marks);
+        const peaks = u.amps.length, pairs = u.diffs.length;
+        let ampSum = 0, diffSum = 0;
+        for (const a of u.amps) ampSum += a;
+        for (const d of u.diffs) diffSum += d;
         if (peaks < 3 || pairs < 1) {
             AppLogger.debug(MODULE_NAME, METHOD_NAME, 'Not enough glottal peaks for shimmer calculation');
             return null;
@@ -1117,13 +1227,10 @@ export class MetricsCalculator {
         // activeSpeechLevel finds by scanning up from the quietest. They were the windows within DEPTH_DB.VOICED of the
         // single loudest one, so one loud moment moved which windows counted and so the mean — halves of one answer
         // read -9.1 against -19.9 dBFS at the top.
-        const powers = [];
-        for (let i = 0; i < speechData.length - windowSize; i += windowSize) powers.push(meanPower(speechData, i, i + windowSize));
-        const asl = activeSpeechLevel(powers);
+        const { powers, asl, dbValues } = this.activeWindowLevels(speechData, windowSize);
 
         // No reading is null, never 0: 0 dBFS is full scale, a real (and the loudest) level.
         const noReading = { mean_db: null, std_dev: null, p5_db: null, p95_db: null, p5_p95_range_db: null, sample_count: 0 };
-        const dbValues = asl ? powers.filter((p, i) => asl.active[i]).map((p) => 10 * Math.log10(p)) : [];
         AppLogger.debug(MODULE_NAME, METHOD_NAME, `Volume: ${powers.length} windows, ${dbValues.length} active (threshold ${asl ? (10 * Math.log10(asl.thresholdPower)).toFixed(1) : '-'} dBFS)`);
         if (dbValues.length < 3) {
             AppLogger.warn(MODULE_NAME, METHOD_NAME, 'Not enough energy data for volume metrics analysis');
@@ -1147,6 +1254,19 @@ export class MetricsCalculator {
             p5_p95_range_db: Number((p95 - p5).toFixed(1)),
             sample_count: dbValues.length
         };
+    }
+
+    /**
+     * The 20 ms windows' mean powers, their active speech level (activeSpeechLevel) and the active windows' levels in
+     * dBFS — what calculateVolumeMetrics reads, and the units daily pooling reads.
+     * @returns {{powers: number[], asl: object|null, dbValues: number[]}}
+     */
+    activeWindowLevels(audioData, windowSize = Math.floor(this.sampleRate * 0.02)) {
+        const powers = [];
+        for (let i = 0; i < audioData.length - windowSize; i += windowSize) powers.push(meanPower(audioData, i, i + windowSize));
+        const asl = activeSpeechLevel(powers);
+        const dbValues = asl ? powers.filter((p, i) => asl.active[i]).map((p) => 10 * Math.log10(p)) : [];
+        return { powers, asl, dbValues };
     }
 
     /**
@@ -1225,7 +1345,8 @@ export class MetricsCalculator {
      * Compute a composite vocal expressiveness score on a 0–10 scale.
      *
      * Combines three sub-metrics with the following weighting:
-     *   - 50% pitch variation    — coefficient of variation of F0 (most perceptually salient).
+     *   - 50% pitch variation    — the semitone spread (pitch.variation_st) as the share of F0 it spans above the
+     *                              median, 2^(st/12) − 1 (inflectionScoreOf; most perceptually salient).
      *   - 30% voice quality      — harmonic share of the power, from the HNR (dB) of `calculateVoiceQualityMetrics()`.
      *   - 20% volume variation   — dB spread over the mean level above the 16-bit floor (dBFS + 96).
      *
@@ -1249,8 +1370,7 @@ export class MetricsCalculator {
         AppLogger.debug(MODULE_NAME, METHOD_NAME, 'Calculating pitch metrics...');
         const pitchMetrics = this.calculatePitchMetrics(audioData);
         // Every term needs its own reading: a missing one is not a 0 (nothing is computed to fill a row, 2026-11-06).
-        if (!(pitchMetrics.mean_hz > 0)) return null;
-        const pitchVariationScore = Math.max(0, Math.min(10, (pitchMetrics.std_dev / pitchMetrics.mean_hz) * 100));
+        if (!(pitchMetrics.mean_hz > 0) || pitchMetrics.variation_st == null) return null;
 
         AppLogger.debug(MODULE_NAME, METHOD_NAME, 'Calculating voice quality metrics...');
         const voiceQualityMetrics = this.calculateVoiceQualityMetrics(audioData);
@@ -1258,22 +1378,13 @@ export class MetricsCalculator {
         // gives it back exactly: share = 1 / (1 + 10^(−HNR/10)).
         const hnrDb = voiceQualityMetrics.harmonic_to_noise;
         if (hnrDb === null) return null;
-        const voiceQualityVariation = 10 / (1 + 10 ** (-hnrDb / 10));
 
         AppLogger.debug(MODULE_NAME, METHOD_NAME, 'Calculating volume metrics...');
         const volumeMetrics = this.calculateVolumeMetrics(audioData);
         // The volume CV is taken against the level above the 16-bit floor, as it always was (INFLECTION_VOLUME_FLOOR_DB).
         if (volumeMetrics.mean_db === null) return null;
-        const volumeAboveFloor = volumeMetrics.mean_db + INFLECTION_VOLUME_FLOOR_DB;
-        const volumeVariationScore = volumeAboveFloor > 0 ?
-            Math.max(0, Math.min(10, (volumeMetrics.std_dev / volumeAboveFloor) * 100)) : 0;
-
-        const inflectionScore = (pitchVariationScore * 0.5 + voiceQualityVariation * 0.3 + volumeVariationScore * 0.2);
-        
-        AppLogger.debug(MODULE_NAME, METHOD_NAME, `Inflection = ${inflectionScore.toFixed(2)}/10`);
+        const result = inflectionScoreOf({ variationSt: pitchMetrics.variation_st, hnrDb, volumeMeanDb: volumeMetrics.mean_db, volumeStdDb: volumeMetrics.std_dev });
         AppLogger.debug(MODULE_NAME, METHOD_NAME, 'Weighting: Pitch 50% (most noticeable), Tone 30% (richness), Volume 20% (emphasis)');
-        
-        const result = Math.max(0, Math.round(inflectionScore * 10) / 10);
         AppLogger.debug(MODULE_NAME, METHOD_NAME, `Inflection calculated: ${result}/10`);
         return result;
     }

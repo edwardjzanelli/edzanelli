@@ -24,8 +24,8 @@ export function syllableFramePowers(audioData, sampleRate = AUDIO.SAMPLE_RATE) {
  * THE ONE SYLLABLE DETECTOR. Counts energy bursts in PCM: a 20 ms window within DEPTH_DB.SYLLABLE of the loudest
  * window (LevelGate — relative to the clip's own level, so the count does not move with the mic's gain) opens a
  * syllable, MIN_SYLLABLE_GAP_MS of windows under it closes one. Pure, so the whole-clip word estimate
- * (AudioProcessor.detectSyllables) and each 2 s segment of speech_rate_variability
- * (MetricsCalculator.calculateSpeechRateVariability) count with the same detector.
+ * (AudioProcessor.detectSyllables) and each 1 s window of speech_rate_variability_windowed
+ * (MetricsCalculator.speechRateWindows, which reads syllableOnsets) count with the same detector.
  * @param {Float32Array} audioData - PCM samples.
  * @param {number} [sampleRate]
  * @param {{loudest?: number}} [opts] - the loudest 20 ms window's mean power to judge against, when `audioData` is
@@ -34,21 +34,31 @@ export function syllableFramePowers(audioData, sampleRate = AUDIO.SAMPLE_RATE) {
  *   `depthDb` — the syllable depth; DEPTH_DB.SYLLABLE unless a measurement sweeps it.
  * @returns {number} syllable count.
  */
-export function countSyllables(audioData, sampleRate = AUDIO.SAMPLE_RATE, { loudest, depthDb = DEPTH_DB.SYLLABLE } = {}) {
-    if (!audioData || audioData.length === 0) return 0;
+export function countSyllables(audioData, sampleRate = AUDIO.SAMPLE_RATE, opts = {}) {
+    return syllableOnsets(audioData, sampleRate, opts).length;
+}
+
+/**
+ * The same detector as countSyllables, giving WHERE each syllable opens: the index of its first 20 ms window
+ * (AUDIO.SYLLABLE_WINDOW_MS) in `audioData`. countSyllables is the length of this list. Pure.
+ * @returns {number[]} onset window indices, ascending.
+ */
+export function syllableOnsets(audioData, sampleRate = AUDIO.SAMPLE_RATE, { loudest, depthDb = DEPTH_DB.SYLLABLE } = {}) {
+    if (!audioData || audioData.length === 0) return [];
 
     const powers = syllableFramePowers(audioData, sampleRate);
     const gate = levelGate(loudest ?? powers, depthDb);
     const minSyllableGap = THRESHOLDS.MIN_SYLLABLE_GAP_MS / AUDIO.SYLLABLE_WINDOW_MS; // Min windows for gap
 
-    let syllableCount = 0;
+    const onsets = [];
     let inSyllable = false;
     let silenceWindows = 0;
 
-    for (const power of powers) {
+    for (let k = 0; k < powers.length; k++) {
+        const power = powers[k];
         if (gate.passes(power)) {
             if (!inSyllable) {
-                syllableCount++;
+                onsets.push(k);
                 inSyllable = true;
             }
             silenceWindows = 0;
@@ -62,7 +72,7 @@ export function countSyllables(audioData, sampleRate = AUDIO.SAMPLE_RATE, { loud
             }
         }
     }
-    return syllableCount;
+    return onsets;
 }
 
 /**

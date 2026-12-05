@@ -9,6 +9,7 @@ import { AppLogger } from '@seniorminder/logger';
 import { AudioProcessor, speechSpanOf } from './AudioProcessor.js';
 import { EnhancedProcessingService } from './EnhancedProcessingService.js';
 import { MetricsCalculator } from './MetricsCalculator.js';
+import { answerUnits } from './Pooling.js';
 import { applyReliabilityFloors } from './ReliabilityFloors.js';
 import { SpeechTranscriber } from './SpeechTranscriber.js';
 import { VoiceConstants } from './utils/Constants.js';
@@ -26,7 +27,7 @@ const { VOICE_ANALYTICS } = VoiceConstants;
  * @property {number} speechDuration - Total speech duration in seconds
  * @property {number} syllableCount - Detected syllable count
  * @property {Object} cadence - Cadence metrics (WPM, pauses, etc.)
- * @property {Object} pitch - Pitch metrics (mean, std_dev, min, max in Hz)
+ * @property {Object} pitch - Pitch metrics (mean, p5, p95, range in Hz; variation_st in semitones)
  * @property {Object} volume - Volume metrics (mean, std_dev, min, max in dB)
  * @property {Object} voiceQuality - Voice quality metrics (clarity, tone, HNR)
  * @property {number} inflection - Overall inflection score (0-10)
@@ -172,7 +173,8 @@ export class VoiceAnalyticsService {
             }
 
             // Step 3: every reading and its evidence; then the reliability floors, each metric on its own evidence
-            const raw = this.measurePcm(audioData, { transcripts });
+            // units (daily pooling, Pooling.js) only when the caller asks: nothing stores them (VoiceMetricsRecorder strips them)
+            const raw = this.measurePcm(audioData, { transcripts, units: options.units === true, wordTimings: options.wordTimings ?? null });
             const { result, floored } = applyReliabilityFloors(raw);
 
             const processingTime = Date.now() - startTime;
@@ -207,16 +209,19 @@ export class VoiceAnalyticsService {
      * the PCM: analyzeAudio decodes and transcribes, then calls this, then applyReliabilityFloors. The floors were
      * derived by running exactly this on the dev1 takes, so what is floored is what was measured.
      * @param {Float32Array} audioData - 16 kHz mono PCM.
-     * @param {{transcripts?: Array<{text: string, source: string}>}} [opts] - transcripts of this audio (WordCount).
-     * @returns {object} the analysis result, with `evidence`.
+     * @param {{transcripts?: Array<{text: string, source: string}>, units?: boolean,
+     *   wordTimings?: Array<{text: string, start: number, end: number}>|null}} [opts] - transcripts of this audio
+     *   (WordCount); `units`: also emit this answer's units for daily pooling (Pooling.answerUnits), with its timed
+     *   words (clip seconds) when there are any.
+     * @returns {object} the analysis result, with `evidence` (and `units` when asked).
      */
-    measurePcm(audioData, { transcripts = [] } = {}) {
+    measurePcm(audioData, { transcripts = [], units = false, wordTimings = null } = {}) {
         const METHOD_NAME = 'measurePcm';
         const sr = this.audioProcessor.sampleRate || 16000;
         const span = speechSpanOf(audioData, sr);
         const words = wordCountOf(transcripts);
 
-        // Step 4: Detect syllables (speech_rate_variability counts them per segment; this whole-clip count is kept for
+        // Step 4: Detect syllables (speech_rate_variability_windowed counts them per 1 s window; this whole-clip count is kept for
         // the record only — it is no longer turned into words)
         const syllableCount = this.audioProcessor.detectSyllables(audioData);
 
@@ -245,13 +250,13 @@ export class VoiceAnalyticsService {
         } catch (metricsError) {
             AppLogger.warn(MODULE_NAME, METHOD_NAME, `Metrics calculation failed: ${metricsError.message}`);
             // A failure stores nothing: no value is computed to fill a row.
-            pitchMetrics = { mean_hz: null, std_dev: null, p5_hz: null, p95_hz: null, p5_p95_range_hz: null, sample_count: 0 };
+            pitchMetrics = { mean_hz: null, variation_st: null, p5_hz: null, p95_hz: null, p5_p95_range_hz: null, sample_count: 0 };
             volumeMetrics = { mean_db: null, std_dev: null, p5_db: null, p95_db: null, p5_p95_range_db: null, sample_count: 0 };
             voiceQualityMetrics = { harmonic_to_noise: null, spectral_centroid: null, jitter: null, shimmer: null, voiced_frames: 0, glottal_periods: 0, centroid_windows: 0 };
             inflection = null;
         }
 
-        return {
+        const out = {
             // Timing (null when no span was found: nothing is computed to fill a row)
             speechStart: span.found ? span.speechStart : null,
             speechEnd: span.found ? span.speechEnd : null,
@@ -274,7 +279,7 @@ export class VoiceAnalyticsService {
                 spanFound: span.found,
                 spanSeconds: span.found ? span.speechDuration : 0,
                 words: words ? words.words : null,
-                speechSegments: cadenceMetrics.speech_segments ?? 0,
+                rateWindows: cadenceMetrics.rate_windows ?? 0,
                 voicedFrames: voiceQualityMetrics.voiced_frames ?? 0,
                 glottalPeriods: voiceQualityMetrics.glottal_periods ?? 0,
                 volumeWindows: volumeMetrics.sample_count ?? 0,
@@ -286,6 +291,10 @@ export class VoiceAnalyticsService {
             recommendedForBaseline: recommendedForBaseline,
             confidence: hasEnoughData ? 0.85 : 0.5
         };
+        // THE ANSWER'S UNITS (daily pooling): the frames, windows, periods and pauses the readings above were computed
+        // from, made inside this answer only (Pooling.js). Read through the same helpers, on the same buffers.
+        if (units) out.units = answerUnits(this.metricsCalculator, audioData, span, speech, { words: words ? words.words : null, wordTimings });
+        return out;
     }
     
     /**
@@ -437,7 +446,7 @@ export class VoiceAnalyticsService {
             },
             pitch: {
                 mean_hz: this.average(qualityAnalyses.map(a => a.pitch?.mean_hz)),
-                std_dev: this.average(qualityAnalyses.map(a => a.pitch?.std_dev)),
+                variation_st: this.average(qualityAnalyses.map(a => a.pitch?.variation_st)),
                 p5_hz: this.average(qualityAnalyses.map(a => a.pitch?.p5_hz)),
                 p95_hz: this.average(qualityAnalyses.map(a => a.pitch?.p95_hz))
             },

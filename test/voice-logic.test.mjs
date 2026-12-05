@@ -116,19 +116,19 @@ test("countdown: m:ss, never below 0:00", () => {
 
 const measurement = (overrides = {}) => ({
   metrics: {
-    cadence: { wpm: 152, pause_duration_avg: 0.33, speech_rate_variability: null, speaking_time_ratio: 0.733 },
-    pitch: { mean_hz: null, std_dev: null, p5_hz: 108.2, p95_hz: 131.9, p5_p95_range_hz: 23.7 },
+    cadence: { wpm: 152, pause_duration_avg: 0.33, speech_rate_variability_windowed: null, speaking_time_ratio: 0.733 },
+    pitch: { mean_hz: null, variation_st: null, p5_hz: 108.2, p95_hz: 131.9, p5_p95_range_hz: 23.7 },
     volume: { mean_db: -23.9, std_dev: 4.3, p5_db: -34.3, p95_db: -21.2, p5_p95_range_db: 13.1 },
     voiceQuality: { harmonic_to_noise: 32.7, spectral_centroid: 678, jitter: 0.0123, shimmer: 0.027 },
     inflection: null,
   },
   floored: [
-    { metric: "cadence.speech_rate_variability", evidence: "speechSegments", have: 9, need: 14 },
+    { metric: "cadence.speech_rate_variability_windowed", evidence: "rateWindows", have: 9, need: 26 },
     { metric: "pitch.mean_hz", evidence: "voicedFrames", have: 410, need: 625 },
-    { metric: "pitch.std_dev", evidence: "voicedFrames", have: 410, need: 2062 },
-    { metric: "inflection", evidence: "inputs (pitch.mean_hz, pitch.std_dev)", have: null, need: 147 },
+    { metric: "pitch.variation_st", evidence: "voicedFrames", have: 410, need: 353 },
+    { metric: "inflection", evidence: "inputs (pitch.mean_hz, pitch.variation_st)", have: null, need: 110 },
   ],
-  evidence: { spanFound: true, spanSeconds: 19.98, words: 16, speechSegments: 9, voicedFrames: 410 },
+  evidence: { spanFound: true, spanSeconds: 19.98, words: 16, rateWindows: 9, voicedFrames: 410 },
   ...overrides,
 });
 const card = (cards, key) => cards.find((c) => c.key === key);
@@ -182,7 +182,7 @@ test("results: a floored metric shows Needs more speech, with its requirement an
   assert.equal(c.value, "Needs more speech");
   assert.equal(c.detail, "Needs 625 voiced frames (short slices of voiced sound); this recording had 410.");
   assert.equal(c.unit, undefined, "no unit, because there is no number");
-  assert.match(card(resultCards(measurement()), "cadence.speech_rate_variability").detail, /^Needs 14 stretches of speech between pauses; this recording had 9\.$/);
+  assert.match(card(resultCards(measurement()), "cadence.speech_rate_variability_windowed").detail, /^Needs 26 one-second windows of speech; this recording had 9\.$/);
   assert.match(card(resultCards(measurement()), "inflection").detail, /average pitch, pitch variation/);
 });
 
@@ -272,7 +272,7 @@ test("download: names are measureVoice's, units say what the number is, floored 
   assert.deepEqual(file.metrics["volume.mean_db"], { value: -23.9, unit: "dBFS" });
   assert.deepEqual(file.metrics["cadence.speaking_time_ratio"], { value: 0.733, unit: "fraction (0 to 1)" });
   assert.deepEqual(file.metrics["voiceQuality.jitter"], { value: 0.0123, unit: "fraction (0 to 1)" });
-  assert.deepEqual(file.metrics["cadence.speech_rate_variability"], { value: null, unit: "coefficient of variation" });
+  assert.deepEqual(file.metrics["cadence.speech_rate_variability_windowed"], { value: null, unit: "coefficient of variation" });
   assert.deepEqual(file.floored, m.floored);
   assert.deepEqual(file.evidence, m.evidence);
 });

@@ -99,7 +99,7 @@ export const METRICS = [
   {
     key: "cadence.wpm", path: ["cadence", "wpm"], group: "Rate and pauses", title: "Speaking rate",
     format: fixed(0), unit: "words a minute",
-    definition: "How many words you said per minute of speech, counted from what Whisper heard.",
+    definition: "How many words you said per minute of actual speaking, counted from what Whisper heard. I leave the pauses out, so stopping to think doesn’t read as talking slowly.",
     why: "Rate is easy to hear and easy to count, and it tends to shift when someone is tired or unwell.",
     moves: "Tiredness and illness slow it; reading usually runs steadier than talking; mic distance barely touches it, unless Whisper starts missing words.",
   },
@@ -118,9 +118,9 @@ export const METRICS = [
     moves: "Tiredness lowers it; reading keeps it higher than talking; background noise can raise it by filling the gaps.",
   },
   {
-    key: "cadence.speech_rate_variability", path: ["cadence", "speech_rate_variability"], group: "Rate and pauses", title: "Rate variability",
+    key: "cadence.speech_rate_variability_windowed", path: ["cadence", "speech_rate_variability_windowed"], group: "Rate and pauses", title: "Rate variability",
     format: fixed(2), unit: "(coefficient of variation)",
-    definition: "How much your syllable rate changes from one stretch of speech to the next, as the spread divided by the average.",
+    definition: "How much your syllable rate changes from one second of speech to the next, as the spread divided by the average. I cut each stretch of speech into one-second windows, so no window ever spans a pause.",
     why: "Natural speech speeds up and slows down; a rate that goes flat, or swings more than usual, is a change worth noticing.",
     moves: "Reading flattens it; talking raises it; tiredness can push it either way.",
   },
@@ -132,9 +132,9 @@ export const METRICS = [
     moves: "Colds and a sore throat lower it; tiredness lowers it a little; excitement and effort raise it; mic distance does not change it.",
   },
   {
-    key: "pitch.std_dev", path: ["pitch", "std_dev"], group: "Pitch", title: "Pitch variation",
-    format: fixed(1), unit: "Hz",
-    definition: "How far your pitch moved around its average, as a standard deviation.",
+    key: "pitch.variation_st", path: ["pitch", "variation_st"], group: "Pitch", title: "Pitch variation",
+    format: fixed(1), unit: "semitones",
+    definition: "How far your pitch moved around its middle, in semitones, the steps of a musical scale: half the distance between your low and high pitch, leaving out the lowest and highest tenth. In semitones a low voice and a high voice moving by the same interval read the same.",
     why: "It is the melody of speech; a voice that goes flat moves less.",
     moves: "Tiredness and low mood narrow it; reading aloud with expression widens it; talking casually is in between.",
   },
@@ -227,7 +227,7 @@ export const METRICS = [
   {
     key: "inflection", path: ["inflection"], group: "Inflection", title: "Inflection",
     format: fixed(1), unit: "out of 10",
-    definition: "One score for how much your voice moved, built from the pitch, loudness and voice-quality readings above.",
+    definition: "One score for how much your voice moved, built from readings above. Half of it is your pitch variation, turned into the share of your pitch it spans; three tenths is the share of your voiced sound that is clean tone; a fifth is your loudness variation set against how loud you were. Each part is capped at 10.",
     why: "It is a single summary of liveliness, useful for seeing a trend at a glance.",
     moves: "Everything that moves its inputs: tiredness and mood above all, then reading versus talking.",
   },
@@ -237,7 +237,7 @@ export const METRICS = [
 const EVIDENCE = {
   spanSeconds: { what: "seconds of speech from your first word to your last", value: (n) => n.toFixed(1) },
   words: { what: "words heard", value: String },
-  speechSegments: { what: "stretches of speech between pauses", value: String },
+  rateWindows: { what: "one-second windows of speech", value: String },
   voicedFrames: { what: "voiced frames (short slices of voiced sound)", value: String },
   glottalPeriods: { what: "glottal periods", value: String },
   volumeWindows: { what: "loudness windows", value: String },

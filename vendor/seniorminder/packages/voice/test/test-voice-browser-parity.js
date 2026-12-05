@@ -28,6 +28,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { decodeWav } from '@seniorminder/common/WavDecoder';
 import { VoiceAnalyticsService } from '../src/VoiceAnalyticsService.js';
 import { applyReliabilityFloors, METRIC_PATHS } from '../src/ReliabilityFloors.js';
+import { measurePooled } from '../src/Pooling.js';
 import { buildVoiceBrowser, forbiddenIn } from '../../../scripts/build-voice-browser.mjs';
 
 let pass = 0, fail = 0;
@@ -134,7 +135,7 @@ try {
 }
 if (bundle) {
     const code = fs.readFileSync(out, 'utf8');
-    assert('0a the bundle builds and loads; its one export is measureVoice', Object.keys(bundle).join(',') === 'measureVoice',
+    assert('0a the bundle builds and loads; its two exports are measurePooled and measureVoice', Object.keys(bundle).sort().join(',') === 'measurePooled,measureVoice',
         `${built.bytes} bytes (${built.gzipBytes} gzipped)`);
     assert('0b its header stamps the source commit and the build date',
         code.startsWith('// voice-health-browser.js') && code.split('\n').slice(0, 3).join('\n').includes(built.commit) && code.includes(`Built: ${built.builtAt}`),
@@ -171,9 +172,13 @@ console.log('\n(1) synthetic known-answer signals (the voice-health benches)');
     parity('1b 125 Hz five-harmonic complex at 10 dB SNR, 8 s', concat([silence(0.5), addNoise(harmonic(8, 125, [1, 2, 3, 4, 5], P), Pn, 11), silence(0.5)]), 'and will I need a jacket',
         (w) => ['HNR 10 ± 2 dB, pitch 125 ± 2 Hz', Math.abs(w.metrics.voiceQuality.harmonic_to_noise - 10) <= 2 && Math.abs(w.metrics.pitch.mean_hz - 125) <= 2,
             `HNR ${w.metrics.voiceQuality.harmonic_to_noise} dB, pitch ${w.metrics.pitch.mean_hz} Hz`]);
-    const fast = bursts(2, 120, 80), slow = bursts(2, 300, 400);
-    parity('1c fast and slow 2 s burst segments alternating, 32 s', concat(Array.from({ length: 8 }, () => [fast, slow]).flat()), 'one two three four five six seven eight nine ten eleven twelve',
-        (w) => ['speech rate variability > 0.3 (fast 10, slow 3 syllables per segment)', w.metrics.cadence.speech_rate_variability > 0.3, `CV ${w.metrics.cadence.speech_rate_variability}, ${w.evidence.speechSegments} segments`]);
+    // the four-metrics bench's stretches: a fast one (1 s window of 5 onsets, its 0.32 s tail dropped) and a slow one
+    // (3 onsets, 0.27 s tail dropped), each in a 1.4 s slot and 0.5 s of room; 13 of each = 26 windows, the floor
+    const slot = (x) => concat([x, new Float32Array(Math.round(1.4 * SR) - x.length), silence(0.5)]);
+    const fastStretch = slot(bursts(1.32, 120, 80)), slowStretch = slot(bursts(1.27, 250, 90));
+    parity('1c fast and slow speech stretches alternating, 26 of them, 49.9 s', concat([silence(0.5), ...Array.from({ length: 13 }, () => [fastStretch, slowStretch]).flat()]), 'one two three four five six seven eight nine ten eleven twelve',
+        (w) => ['windowed speech rate variability 0.25 (windows of 5 and 3 syllables/s), 26 windows', Math.abs(w.metrics.cadence.speech_rate_variability_windowed - 0.25) <= 0.02 && w.evidence.rateWindows === 26,
+            `CV ${w.metrics.cadence.speech_rate_variability_windowed}, ${w.evidence.rateWindows} windows`]);
     parity('1d 3 s at one level then 3 s 6 dB quieter (whole span)', concat([new Float32Array(SR / 2), complex(3, 120, 0.5), complex(3, 120, 0.25), new Float32Array(SR / 2)]), undefined,
         (w) => ['volume std 3 ± 0.3 dB, pitch 120 ± 2 Hz', Math.abs(w.metrics.volume.std_dev - 3) <= 0.3 && Math.abs(w.metrics.pitch.mean_hz - 120) <= 2,
             `std ${w.metrics.volume.std_dev} dB, pitch ${w.metrics.pitch.mean_hz} Hz`]);
@@ -224,6 +229,27 @@ console.log('\n(3) one synthetic 45 s voiced signal');
         console.log(`  INFO  measureVoice on 45 s in Node ${process.version} (${os.hostname()}): median ${tb[2].toFixed(0)} ms (min ${tb[0].toFixed(0)}, max ${tb[4].toFixed(0)}); source stage median ${ts[2].toFixed(0)} ms`);
         console.log(`  INFO  bundle ${built.bytes} bytes, ${built.gzipBytes} gzipped`);
     }
+}
+
+// ── (4) daily pooling ───────────────────────────────────────────────────────────────────────────────────
+console.log('\n(4) daily pooling: measureVoice\'s units and measurePooled');
+if (bundle) {
+    const P = 0.02, Pn = P / 10;
+    const answers = [
+        [concat([silence(0.5), addNoise(harmonic(8, 125, [1, 2, 3, 4, 5], P), Pn, 11), silence(0.5)]), 'and will I need a jacket'],
+        [concat([new Float32Array(SR / 2), complex(3, 120, 0.5), complex(3, 120, 0.25), new Float32Array(SR / 2)]), undefined],
+        [voiced45(), Array.from({ length: 110 }, (_, k) => ['the', 'morning', 'was', 'quiet'][k % 4]).join(' ')],
+    ];
+    const srcUnits = answers.map(([pcm, t]) => vas.measurePcm(pcm, { transcripts: t === undefined ? [] : [{ text: t, source: 'whisper' }], units: true }).units);
+    const webOut = answers.map(([pcm, t]) => bundle.measureVoice(pcm, t === undefined ? { units: true } : { transcript: t, units: true }));
+    const u = differences(srcUnits, webOut.map((w) => w.units));
+    assert('4a measureVoice with units: true returns the source\'s units, value for value', u.diffs.length === 0, u.diffs.slice(0, 4).join('; ') || `${u.leaves} leaves`);
+    const m = differences(webOut[2].metrics, sourceStage(answers[2][0], answers[2][1]).metrics);
+    assert('4b and its metrics are the ones it gives without units', m.diffs.length === 0 && !('units' in bundle.measureVoice(answers[2][0], { transcript: answers[2][1] })), m.diffs.slice(0, 4).join('; ') || 'identical');
+    const p = differences(measurePooled(srcUnits), bundle.measurePooled(webOut.map((w) => w.units)));
+    assert('4c measurePooled on the three answers: identical', p.diffs.length === 0, p.diffs.slice(0, 4).join('; ') || `${p.leaves} leaves`);
+} else {
+    assert('4 daily pooling: parity', false, 'no bundle');
 }
 
 fs.rmSync(out, { force: true });

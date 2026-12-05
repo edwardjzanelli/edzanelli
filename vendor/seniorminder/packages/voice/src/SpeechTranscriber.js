@@ -16,6 +16,18 @@ import { AppLogger } from '@seniorminder/logger';
 import { decodeWav } from '@seniorminder/common/WavDecoder';
 import { resolveWhisperModel } from '@seniorminder/device';
 
+/**
+ * r305-a round 2, item 7 (Ed 2026-11-25) — the Whisper files a quantized pipeline loaded: <cacheDir>/<modelId>/onnx/*_quantized.onnx
+ * (transformers.js reads the quantized encoder and merged decoder when quantized: true). Reads the directory; never throws.
+ * @returns {{modelId: string, dir: string, files: string[]}}
+ */
+export function describeLoadedWhisperModel(cacheDir, modelId) {
+    const dir = path.join(String(cacheDir || ''), String(modelId || ''), 'onnx');
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => /_quantized\.onnx$/.test(f)).sort(); } catch { files = []; }
+    return { modelId: String(modelId || ''), dir, files };
+}
+
 const MODULE_NAME = 'SpeechTranscriber';
 
 // ══ WHERE WHISPER'S MODEL LIVES, AND WHY IT USED TO DEPEND ON WHO LAUNCHED THE PROCESS ══════════════
@@ -121,6 +133,109 @@ export function resolveTransformersCacheDir(modelId = null, o = {}) {
         }
     }
     return { dir: canonical, why: "the repository root's cache", adopted: false };
+}
+
+/** @private a file's relative path → size, for every file under `dir`. */
+function _fileSizes(dir) {
+    const out = new Map();
+    const walk = (d, rel) => {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+            const p = path.join(d, e.name); const r = rel ? `${rel}/${e.name}` : e.name;
+            if (e.isDirectory()) walk(p, r); else out.set(r, fs.statSync(p).size);
+        }
+    };
+    walk(dir, '');
+    return out;
+}
+
+/** The marker an old cache keeps when something had to stay in it, so a re-run that has nothing to move is silent. */
+export const TRANSFORMERS_CACHE_CONVERGED_MARKER = '.converged-to-repo-root';
+
+/**
+ * ══ r286-a — THE OLD electron-app CACHE CONVERGES ON THE CANONICAL ONE, ONCE, AT BOOT ═══════════════════════════════
+ * Devices whose unit ran from packages/electron-app hold `packages/electron-app/.cache/transformers`; the canonical cache
+ * is `<repo root>/.cache/transformers` (resolveTransformersCacheDir), which only ADOPTED the old one model by model. This
+ * moves each model the canonical cache lacks (a rename on the same disk, a copy then delete across disks); a model both
+ * hold with the same files and sizes is deleted from the old cache; one that differs is left where it is and named. The
+ * old directory is removed when empty, else marked. SAFE TO RE-RUN: no old cache, or a marked one with nothing left to
+ * move, is a silent no-op — so the move is logged once. A rename another process won (ENOENT) counts as moved.
+ * Never throws; TRANSFORMERS_CACHE set or no repository root (a packaged build) does nothing.
+ * @param {{root?: string|null, env?: object, log?: (level: string, msg: string) => void}} [o]
+ * @returns {{acted: boolean, moved: string[], dropped: string[], kept: string[], why: string}}
+ */
+export function convergeTransformersCache(o = {}) {
+    const env = o.env || process.env;
+    const root = o.root !== undefined ? o.root : transformersRepoRoot();
+    const log = o.log || ((level, msg) => AppLogger[level](MODULE_NAME, 'convergeTransformersCache', msg));
+    const none = (why) => ({ acted: false, moved: [], dropped: [], kept: [], why });
+    if (env.TRANSFORMERS_CACHE) return none('TRANSFORMERS_CACHE is set');
+    if (!root) return none('no repository root (a packaged build)');
+    const oldDir = path.join(root, 'packages', 'electron-app', '.cache', 'transformers');
+    const canon = path.join(root, '.cache', 'transformers');
+    try {
+        if (!fs.existsSync(oldDir)) return none('no old cache');
+        // A model is an <org>/<name> directory (Xenova/whisper-tiny.en); anything else at the top is moved as one entry.
+        const entries = [];
+        for (const top of fs.readdirSync(oldDir, { withFileTypes: true })) {
+            if (top.name === TRANSFORMERS_CACHE_CONVERGED_MARKER) continue;
+            if (top.isDirectory()) {
+                const subs = fs.readdirSync(path.join(oldDir, top.name), { withFileTypes: true }).filter((s) => s.isDirectory());
+                if (subs.length) { for (const s of subs) entries.push(`${top.name}/${s.name}`); continue; }
+            }
+            entries.push(top.name);
+        }
+        const marked = fs.existsSync(path.join(oldDir, TRANSFORMERS_CACHE_CONVERGED_MARKER));
+        const moved = [], dropped = [], kept = [];
+        for (const rel of entries) {
+            const from = path.join(oldDir, ...rel.split('/'));
+            const to = path.join(canon, ...rel.split('/'));
+            if (!fs.existsSync(from)) continue;
+            if (!fs.existsSync(to)) {
+                fs.mkdirSync(path.dirname(to), { recursive: true });
+                try { fs.renameSync(from, to); }
+                catch (e) {
+                    if (e?.code === 'ENOENT') { moved.push(rel); continue; }   // another process moved it first
+                    if (e?.code !== 'EXDEV') throw e;
+                    fs.cpSync(from, to, { recursive: true }); fs.rmSync(from, { recursive: true, force: true });
+                }
+                moved.push(rel);
+                continue;
+            }
+            const a = fs.statSync(from).isDirectory() ? _fileSizes(from) : new Map([['', fs.statSync(from).size]]);
+            const b = fs.statSync(to).isDirectory() ? _fileSizes(to) : new Map([['', fs.statSync(to).size]]);
+            const same = a.size === b.size && [...a].every(([k, v]) => b.get(k) === v);
+            if (same) { fs.rmSync(from, { recursive: true, force: true }); dropped.push(rel); } else kept.push(rel);
+        }
+        // Empty <org> directories, then the old cache itself.
+        for (const top of fs.readdirSync(oldDir, { withFileTypes: true })) {
+            const p = path.join(oldDir, top.name);
+            if (top.isDirectory() && fs.readdirSync(p).length === 0) fs.rmdirSync(p);
+        }
+        const left = fs.readdirSync(oldDir).filter((n) => n !== TRANSFORMERS_CACHE_CONVERGED_MARKER);
+        if (left.length === 0) fs.rmSync(oldDir, { recursive: true, force: true });
+        else if (!marked) fs.writeFileSync(path.join(oldDir, TRANSFORMERS_CACHE_CONVERGED_MARKER), `${new Date().toISOString()}\n`);
+        const acted = moved.length + dropped.length > 0 || (!marked && kept.length > 0);
+        if (acted) {
+            log(kept.length ? 'warn' : 'info',
+                `[whisper-cache] CONVERGED the old cache ${oldDir} on ${canon} (r286-a): moved [${moved.join(', ')}], `
+                + `dropped identical copies [${dropped.join(', ')}]`
+                + (kept.length ? `, KEPT in the old cache because the canonical copy differs [${kept.join(', ')}]` : '')
+                + (left.length === 0 ? '; the old cache is gone.' : '; the old cache is marked, and a re-run is silent.'));
+        }
+        return { acted, moved, dropped, kept, why: acted ? 'converged' : 'nothing left to move' };
+    } catch (e) {
+        log('warn', `[whisper-cache] could not converge the old cache ${oldDir} on ${canon} (non-fatal; the resolver still `
+            + `adopts it model by model): ${e?.message ?? e}`);
+        return none(`failed: ${e?.message ?? e}`);
+    }
+}
+
+/** Once per process: the boot's one convergence (SpeechTranscriber.initialize calls it before the cache is resolved). */
+let _convergedThisProcess = false;
+export function convergeTransformersCacheOnce(o = {}) {
+    if (_convergedThisProcess) return null;
+    _convergedThisProcess = true;
+    return convergeTransformersCache(o);
 }
 
 export class SpeechTranscriber {
@@ -247,6 +362,7 @@ export class SpeechTranscriber {
                 // Configure cache directory — ONE resolution, shared with the warm script and the
                 // readiness check, so the directory the app reads is the directory they fill. See
                 // resolveTransformersCacheDir above for what it used to do and why four caches existed.
+                convergeTransformersCacheOnce();   // r286-a — the old electron-app cache moves to the canonical one, once
                 const _cache = resolveTransformersCacheDir(this.modelId);
                 env.cacheDir = _cache.dir;
                 AppLogger.info(MODULE_NAME, 'initialize',
@@ -270,6 +386,10 @@ export class SpeechTranscriber {
                         }
                     }
                 );
+
+                // r305-a round 2, item 7 — the files this pipeline actually loaded (quantized: true reads the
+                // *_quantized.onnx of the model's onnx/ directory under the cache), for the reader's boot line.
+                this.loadedModel = describeLoadedWhisperModel(env.cacheDir, this.modelId);
 
                 // Mark this as the active instance
                 SpeechTranscriber.activeInstance = this;
