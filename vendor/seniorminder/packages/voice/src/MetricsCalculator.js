@@ -23,8 +23,14 @@ const INFLECTION_VOLUME_FLOOR_DB = 96;
  */
 const RATE_WINDOW_SECONDS = 1;
 const RATE_WINDOW_MIN_SECONDS = 0.5;
-/** r is capped here before 10·log10(r / (1 − r)), so a noiseless frame reads 40 dB instead of infinity. */
-export const HNR_MAX_R = 0.9999;
+/**
+ * HNR, PRAAT'S "To Harmonicity (ac)" (Ed's ruling, 2026-12-05): Praat's defaults at our pitch floor. Each frame is
+ * PERIODS_PER_WINDOW periods of PITCH.MIN_FREQ long (4.5 / 60 Hz = 75 ms), one every STEP_SECONDS; a frame is
+ * unvoiced when its peak, within half the longest period of its centre, is under SILENCE_THRESHOLD of the clip's peak
+ * by Praat's rule (unvoiced strength 2 − (local/global) / SILENCE_THRESHOLD beats the best candidate). r is clamped
+ * as Praat's: at or under R_EPSILON reads −150 dB, within R_EPSILON of 1 reads +150 dB.
+ */
+export const HARMONICITY = Object.freeze({ PERIODS_PER_WINDOW: 4.5, STEP_SECONDS: 0.01, SILENCE_THRESHOLD: 0.1, R_EPSILON: 1e-15 });
 /**
  * The pitch frame: three periods of the lowest F0 searched (PITCH.MIN_FREQ), since estimatePitchForWindow only trusts
  * a period that fits three times — 800 samples (50 ms) at 60 Hz. The hop stays 7.5 ms.
@@ -32,14 +38,24 @@ export const HNR_MAX_R = 0.9999;
 const PITCH_FRAME_SAMPLES = Math.ceil(3 * AUDIO.SAMPLE_RATE / PITCH.MIN_FREQ);
 const PITCH_HOP_SAMPLES = Math.floor(AUDIO.SAMPLE_RATE * 0.0075);
 /**
- * Period marks (jitter, shimmer): the next glottal peak is looked for between these fractions of the local period
+ * Period marks (jitter, shimmer): the next cycle boundary is looked for between these fractions of the local period
  * after the last; a pair of consecutive periods counts only within PERIOD_FACTOR of each other and a pair of
- * consecutive peak amplitudes within AMPLITUDE_FACTOR — the usual guards (Praat's 1.3 and 1.6) against a mark that
- * slipped a period or landed on a secondary peak.
+ * consecutive amplitudes within AMPLITUDE_FACTOR — Praat's maximum period factor 1.3 and maximum amplitude factor 1.6,
+ * the guards against a mark that slipped a period.
  */
 const PERIOD_SEARCH = Object.freeze({ from: 0.75, to: 1.25 });
 const PERIOD_FACTOR = 1.3;
 const AMPLITUDE_FACTOR = 1.6;
+/**
+ * periodMarks ends a run of marks where the best match of the next cycle falls under this (2026-12-05): an onset or
+ * offset cycle that matches its neighbour this poorly is not a glottal period to measure. Praat's cc point process
+ * likewise stops where the correlation is weak. Chosen on 300 clips over our floors against Praat's local jitter
+ * (scripts/praat-compare.py's saved values): 0.5 read +0.0012 over Praat (median), 0.55 −0.0003, 0.6 −0.0013, none
+ * +0.0050.
+ */
+const PERIOD_MATCH_MIN = 0.55;
+/** Shimmer's amplitude at a mark: Hann-windowed RMS from this share of the period before to this share after (Praat's). */
+const AMPLITUDE_HALF_SPAN = 0.2;
 /** periodMarks: a sub-cycle near half the matched lag is the glottal cycle when it matches at least this share as well. */
 const SUBCYCLE_MATCH = 0.9;
 /**
@@ -181,6 +197,8 @@ export class MetricsCalculator {
         this.sampleRate = AUDIO.SAMPLE_RATE;
         /** voicedFrames per audio buffer (a WeakMap: a clip's frames go when its buffer does). */
         this._voicedFramesCache = new WeakMap();
+        /** harmonicityFrames per audio buffer, as voicedFrames. */
+        this._harmonicityCache = new WeakMap();
     }
     
     // ==================================================
@@ -905,14 +923,14 @@ export class MetricsCalculator {
         // long answer never gained centroid windows past 1 s. measurePcm hands this the speech span.
         const speechData = audioData;
 
-        // Harmonic-to-Noise Ratio in dB, on the pitch tracker's own voiced frames (null when none is voiced)
+        // Harmonic-to-Noise Ratio in dB, Praat's "To Harmonicity (ac)" (null when no frame is voiced)
         const harmonicToNoise = this.calculateHarmonicToNoiseRatio(audioData);
         const hnrValue = harmonicToNoise === null ? null : Number(harmonicToNoise.toFixed(1));
         // Local jitter and shimmer, period by period on the same voiced frames (null when under three periods).
         // Four decimals: a healthy voice reads under ~0.01 and ~0.04, which three decimals would barely tell apart.
         const marks = this.periodMarks(audioData);
         const jitterRaw = this.calculateJitter(audioData, marks);
-        const shimmerRaw = this.calculateShimmer(audioData, marks);
+        const shimmerRaw = this.calculateShimmer(audioData);   // at peakMarks, not the cc marks
         const jitter = jitterRaw === null ? null : Number(jitterRaw.toFixed(4));
         const shimmer = shimmerRaw === null ? null : Number(shimmerRaw.toFixed(4));
         // evidence, not metrics (ReliabilityFloors): voiced frames, glottal periods, centroid windows
@@ -983,70 +1001,159 @@ export class MetricsCalculator {
     }
 
     /**
-     * Harmonic-to-Noise Ratio, autocorrelation method, at the speaker's own F0. For each of the pitch tracker's
-     * voiced frames (voicedFrames), r is the frame's normalized autocorrelation at its pitch period:
-     * Σ x[i]·x[i+T] / √(Σ x[i]² · Σ x[i+T]²) on the DC-removed frame, T = sampleRate / F0. r is averaged over the
-     * voiced frames, then HNR = 10·log10(r / (1 − r)). For a periodic signal in white noise r is the harmonic share
-     * of the power, so HNR is that signal's SNR.
+     * HARMONICS-TO-NOISE RATIO, PRAAT'S "To Harmonicity (ac)" (Ed's ruling, 2026-12-05; go-forward only, cut over at
+     * VoiceAnalyticsService.HNR_PRAAT_SINCE). The mean of harmonicityFrames' per-frame dB, averaged in dB as Praat's
+     * "Get mean" does. It replaced the average r of the pitch tracker's frames at their tracked period, converted
+     * once, which read a median 1.9 dB under Praat's ac method (300 clips over our floors, 2026-12-05); this reads
+     * 0.07 dB under it.
      * @param {Float32Array} audioData - Full recording PCM data.
      * @returns {number|null} HNR in dB; null when no frame is voiced.
      */
     calculateHarmonicToNoiseRatio(audioData) {
         const METHOD_NAME = 'calculateHarmonicToNoiseRatio';
-
-        const rs = this.harmonicCorrelations(audioData);
-        let sumR = 0;
-        for (const r of rs) sumR += r;
-        const count = rs.length;
-        if (count === 0) {
+        const dbs = this.harmonicityFrames(audioData);
+        if (dbs.length === 0) {
             AppLogger.debug(MODULE_NAME, METHOD_NAME, 'No voiced frames for harmonic-to-noise ratio');
             return null;
         }
-
-        const r = Math.min(HNR_MAX_R, Math.max(1 - HNR_MAX_R, sumR / count));
-        const hnrDb = 10 * Math.log10(r / (1 - r));
-
-        AppLogger.debug(MODULE_NAME, METHOD_NAME, `Harmonic-to-noise ratio: ${hnrDb.toFixed(1)} dB (mean r ${r.toFixed(4)}, ${count} voiced frames)`);
-
+        let sum = 0;
+        for (const d of dbs) sum += d;
+        const hnrDb = sum / dbs.length;
+        AppLogger.debug(MODULE_NAME, METHOD_NAME, `Harmonic-to-noise ratio: ${hnrDb.toFixed(1)} dB (mean of ${dbs.length} frames' dB, Praat ac)`);
         return hnrDb;
     }
 
     /**
-     * Each voiced frame's normalized autocorrelation r at its own pitch period (calculateHarmonicToNoiseRatio averages
-     * them); a frame whose period does not fit, or with no energy, has none. The units daily pooling averages.
+     * EACH VOICED FRAME'S HNR IN dB, Praat's "To Harmonicity (ac)" at our pitch floor (HARMONICITY): frames of
+     * PERIODS_PER_WINDOW / PITCH.MIN_FREQ (75 ms), one every 10 ms, centred in the buffer. Each frame has its mean
+     * removed and is Hann-tapered; its autocorrelation is divided by the window's own (Boersma 1993), and its strength
+     * is the highest local maximum of that r at a lag from 2 samples to one period of PITCH.MIN_FREQ, refined by a
+     * parabola (a refined peak over 1 is read as 1/r, Praat's rule). The frame is unvoiced when Praat's unvoiced
+     * strength, 2 − (its local peak / the clip's peak) / SILENCE_THRESHOLD, is at least that; a voiced frame reads
+     * 10·log10(r / (1 − r)). These are the units daily pooling averages. Cached per buffer.
      * @param {Float32Array} audioData
-     * @returns {number[]} r per frame, in time order.
+     * @returns {number[]} dB per voiced frame, in time order.
      */
-    harmonicCorrelations(audioData) {
+    harmonicityFrames(audioData) {
+        const cached = this._harmonicityCache.get(audioData);
+        if (cached) return cached;
+        const sr = this.sampleRate, x = audioData;
+        const L = Math.round(HARMONICITY.PERIODS_PER_WINDOW / PITCH.MIN_FREQ * sr), step = Math.round(HARMONICITY.STEP_SECONDS * sr);
+        const minLag = 2, maxLag = Math.ceil(sr / PITCH.MIN_FREQ), half = Math.round(0.5 * sr / PITCH.MIN_FREQ);
         const out = [];
-        for (const { window, pitch } of this.voicedFrames(audioData)) {
-            const period = Math.round(this.sampleRate / pitch);
-            if (period <= 0 || period >= window.length) continue;
-            let mean = 0;
-            for (let i = 0; i < window.length; i++) mean += window[i];
-            mean /= window.length;
-            let cross = 0, e1 = 0, e2 = 0;
-            for (let i = 0; i + period < window.length; i++) {
-                const a = window[i] - mean, b = window[i + period] - mean;
-                cross += a * b; e1 += a * a; e2 += b * b;
+        const n = x.length >= L ? Math.floor((x.length - L) / step) + 1 : 0;
+        if (n > 0) {
+            const { w, rw } = this._praatHann(L, maxLag + 1);
+            let gm = 0;
+            for (let i = 0; i < x.length; i++) gm += x[i];
+            gm /= x.length;
+            let globalPeak = 0;
+            for (let i = 0; i < x.length; i++) globalPeak = Math.max(globalPeak, Math.abs(x[i] - gm));
+            const off = Math.floor((x.length - L - (n - 1) * step) / 2);
+            const a = new Float64Array(L), ac = new Float64Array(maxLag + 2);
+            for (let k = 0; k < n; k++) {
+                const s = off + k * step;
+                let m = 0;
+                for (let i = 0; i < L; i++) m += x[s + i];
+                m /= L;
+                const c = s + (L >> 1);
+                let localPeak = 0;
+                for (let i = Math.max(s, c - half); i < Math.min(s + L, c + half); i++) localPeak = Math.max(localPeak, Math.abs(x[i] - m));
+                for (let i = 0; i < L; i++) a[i] = (x[s + i] - m) * w[i];
+                for (let t = 0; t <= maxLag + 1; t++) { let q = 0; for (let i = 0; i + t < L; i++) q += a[i] * a[i + t]; ac[t] = q; }
+                if (!(ac[0] > 0)) continue;
+                let best = 0;
+                for (let t = minLag; t <= maxLag; t++) {
+                    const r0 = ac[t - 1] / ac[0] / rw[t - 1], r1 = ac[t] / ac[0] / rw[t], r2 = ac[t + 1] / ac[0] / rw[t + 1];
+                    if (!(r1 > 0 && r1 > r0 && r1 >= r2)) continue;
+                    const den = r0 - 2 * r1 + r2;
+                    const d = den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (r0 - r2) / den)) : 0;
+                    let peak = r1 - 0.25 * (r0 - r2) * d;
+                    if (peak > 1) peak = 1 / peak;
+                    if (peak > best) best = peak;
+                }
+                const unvoiced = Math.max(0, 2 - (globalPeak > 0 ? localPeak / globalPeak : 0) / HARMONICITY.SILENCE_THRESHOLD);
+                if (!(best > unvoiced)) continue;
+                const e = HARMONICITY.R_EPSILON;
+                out.push(best <= e ? -150 : best > 1 - e ? 150 : 10 * Math.log10(best / (1 - best)));
             }
-            if (e1 <= 0 || e2 <= 0) continue;
-            out.push(cross / Math.sqrt(e1 * e2));
+        }
+        this._harmonicityCache.set(audioData, out);
+        return out;
+    }
+
+    /** Praat's Hann window for L samples, 0.5 − 0.5·cos(2π(i+1)/(L+1)), and its normalised autocorrelation to `lags` (cached per L). @private */
+    _praatHann(L, lags) {
+        if (!this._praatHannCache) this._praatHannCache = new Map();
+        const key = `${L}:${lags}`;
+        let v = this._praatHannCache.get(key);
+        if (v) return v;
+        const w = new Float64Array(L);
+        for (let i = 0; i < L; i++) w[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * (i + 1) / (L + 1));
+        const rw = new Float64Array(lags + 1);
+        for (let t = 0; t <= lags; t++) { let s = 0; for (let i = 0; i + t < L; i++) s += w[i] * w[i + t]; rw[t] = s; }
+        for (let t = lags; t >= 0; t--) rw[t] /= rw[0];
+        v = { w, rw };
+        this._praatHannCache.set(key, v);
+        return v;
+    }
+
+    /**
+     * CYCLE PEAK MARKS on the pitch tracker's voiced frames — where local shimmer reads its amplitudes (2026-12-05).
+     * Each voiced run starts at the highest sample of its first period; every next mark is the highest sample from 0.75
+     * to 1.25 of the local period (the covering frame's F0) after the last, refined by a parabola. Praat's point process
+     * places its points on such peaks, and shimmer read at these marks agrees with Praat's better than at periodMarks
+     * (3,911 clips over our floors, 2026-12-05: a median 4.7 % off Praat's local shimmer here, 6.3 % at periodMarks;
+     * over the shimmer floor 3.6 % and 5.5 %). Jitter does not use them: peak picking hops between near-equal peaks of a
+     * cycle and read jitter a median 216 % off Praat's on the same clips, periodMarks 11.9 %.
+     * @param {Float32Array} audioData
+     * @returns {Array<Array<{pos: number}>>} each voiced run's marks, in samples.
+     */
+    peakMarks(audioData) {
+        const runs = [];
+        let run = [];
+        for (const f of this.voicedFrames(audioData)) {
+            if (run.length && f.start - run[run.length - 1].start !== PITCH_HOP_SAMPLES) { runs.push(run); run = []; }
+            run.push(f);
+        }
+        if (run.length) runs.push(run);
+        const out = [];
+        for (const r of runs) {
+            const a = r[0].start, b = r[r.length - 1].start + PITCH_FRAME_SAMPLES;
+            const periodAt = (pos) => this.sampleRate / r[Math.max(0, Math.min(r.length - 1, Math.round((pos - a - PITCH_FRAME_SAMPLES / 2) / PITCH_HOP_SAMPLES)))].pitch;
+            let p = a, top = -Infinity;
+            for (let i = a; i < a + Math.round(periodAt(a)) && i < b; i++) if (audioData[i] > top) { top = audioData[i]; p = i; }
+            const marks = [];
+            for (;;) {
+                const T = periodAt(p), lo = Math.ceil(p + PERIOD_SEARCH.from * T), hi = Math.floor(p + PERIOD_SEARCH.to * T);
+                if (hi + 1 >= b) break;
+                let q = lo;
+                for (let i = lo; i <= hi; i++) if (audioData[i] > audioData[q]) q = i;
+                const y0 = audioData[q - 1], y1 = audioData[q], y2 = audioData[q + 1], den = y0 - 2 * y1 + y2;
+                marks.push({ pos: p });
+                p = q + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (y0 - y2) / den)) : 0);
+            }
+            marks.push({ pos: p });
+            out.push(marks);
         }
         return out;
     }
 
     /**
-     * GLOTTAL PERIOD MARKS on the pitch tracker's voiced frames — what local jitter and shimmer are measured on.
-     * Consecutive voiced frames (one hop apart) are one voiced run. In each run, from its first sample, every next mark
-     * is placed by WAVEFORM MATCHING (Praat's cross-correlation method): the lag between PERIOD_SEARCH.from and .to of
-     * the local period (the covering frame's F0) whose cycle best matches the cycle just ended, refined to a sub-sample
-     * lag by a parabola through the correlation peak. A cycle's amplitude is its peak |sample|.
+     * GLOTTAL PERIOD MARKS on the pitch tracker's voiced frames — what local jitter is measured on.
+     * Consecutive voiced frames (one hop apart) are one voiced run. Each run's first mark is the largest |sample| in
+     * its first period (Praat starts its point process at an extremum too); every next mark is placed by WAVEFORM
+     * MATCHING (Praat's cross-correlation method): the lag between PERIOD_SEARCH.from and .to of the local period (the
+     * covering frame's F0) whose cycle best matches the cycle just ended, refined to a sub-sample lag by a parabola
+     * through the correlation peak. Where that best match is under PERIOD_MATCH_MIN the run of marks ends and a new
+     * one starts after the unmatched cycle, so no period is read across an onset or a creak.
      *
      * Matching whole cycles, not picking each cycle's highest sample: on his dev1 takes peak-picking hopped between two
-     * near-equal peaks of a cycle and read jitter 0.055-0.10; matching read 0.017-0.051 (2026-11-06).
+     * near-equal peaks of a cycle and read jitter 0.055-0.10; matching read 0.017-0.051 (2026-11-06). On 300 clips
+     * over our floors (2026-12-05), peak picking under Praat's rules read a median 207 % off Praat's jitter; these
+     * marks read 11.5 %.
      * @param {Float32Array} audioData - Full recording PCM data.
-     * @returns {Array<Array<{pos: number, amp: number}>>} each run's marks: a cycle's start and its peak amplitude.
+     * @returns {Array<Array<{pos: number}>>} each run of marks: the cycle boundaries, in samples.
      */
     periodMarks(audioData) {
         const frames = this.voicedFrames(audioData);
@@ -1065,8 +1172,11 @@ export class MetricsCalculator {
                 const k = Math.max(0, Math.min(r.length - 1, Math.round((pos - a - PITCH_FRAME_SAMPLES / 2) / PITCH_HOP_SAMPLES)));
                 return this.sampleRate / r[k].pitch;
             };
-            const marks = [];
             let p = a;
+            const T0 = Math.round(periodAt(a));
+            let top = -1;
+            for (let i = a; i < a + T0 && i < b; i++) if (Math.abs(audioData[i]) > top) { top = Math.abs(audioData[i]); p = i; }
+            let marks = [{ pos: p }];
             for (;;) {
                 const T = periodAt(p), L = Math.round(T);
                 const lo = Math.ceil(PERIOD_SEARCH.from * T), hi = Math.floor(PERIOD_SEARCH.to * T);
@@ -1085,29 +1195,40 @@ export class MetricsCalculator {
                 // THE CYCLE, NOT TWO OF THEM: a voice whose periods alternate (T·1.01, T·0.99, ...) is periodic at 2T,
                 // and the tracker may read 2T (corrected r(2T) = 1 beats r(T) ≈ 0.93-0.98, which Praat's octave cost
                 // does not overturn). Jitter is per glottal cycle, so a sub-cycle near P/2 that matches the next one
-                // within SUBCYCLE_MATCH of the whole match is the cycle.
+                // within SUBCYCLE_MATCH of the whole match is the cycle. Its two halves must also carry like energy
+                // (within AMPLITUDE_FACTOR², Praat's amplitude factor): a glottal pulse's ringing and its decayed tail
+                // match in shape once normalised, and are not two cycles (300 clips, 2026-12-05: jitter 13.8 % off
+                // Praat without this, 11.5 % with it).
                 const lo2 = Math.max(Math.ceil(this.sampleRate / PITCH.MAX_FREQ), Math.ceil(0.4 * P)), hi2 = Math.floor(0.6 * P);
                 if (lo2 <= hi2) {
                     const cs2 = [];
                     let best2 = lo2;
                     for (let lag = lo2; lag <= hi2; lag++) { cs2.push(corr(lag, lag)); if (cs2[cs2.length - 1] > cs2[best2 - lo2]) best2 = lag; }
                     const k2 = best2 - lo2, z0 = cs2[k2 - 1] ?? cs2[k2], z1 = cs2[k2], z2 = cs2[k2 + 1] ?? cs2[k2], den2 = z0 - 2 * z1 + z2;
-                    if (z1 >= SUBCYCLE_MATCH * y1) P = best2 + (den2 < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (z0 - z2) / den2)) : 0);
+                    let h1 = 0, h2 = 0;
+                    for (let i = 0; i < best2; i++) { h1 += audioData[ip + i] ** 2; h2 += audioData[ip + best2 + i] ** 2; }
+                    const alike = h1 > 0 && h2 > 0 && Math.max(h1, h2) / Math.min(h1, h2) <= AMPLITUDE_FACTOR ** 2;
+                    if (alike && z1 >= SUBCYCLE_MATCH * y1) P = best2 + (den2 < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (z0 - z2) / den2)) : 0);
                 }
-                let amp = 0;
-                for (let i = ip; i < ip + Math.round(P); i++) amp = Math.max(amp, Math.abs(audioData[i]));
-                marks.push({ pos: p, amp });
                 p += P;
+                if (y1 < PERIOD_MATCH_MIN) {
+                    if (marks.length > 1) marked.push(marks);
+                    marks = [];
+                }
+                marks.push({ pos: p });
             }
-            marked.push(marks);
+            if (marks.length > 1) marked.push(marks);
         }
         return marked;
     }
 
     /**
      * LOCAL JITTER, the standard definition: the mean absolute difference between consecutive glottal periods divided
-     * by the mean period — period by period on periodMarks. A period counts only inside PITCH.MIN_FREQ..MAX_FREQ, and
-     * a pair of consecutive periods only within PERIOD_FACTOR of each other; pairs never span two voiced runs.
+     * by the mean period — period by period on periodMarks, by Praat's "Get jitter (local)" rules (Ed's ruling,
+     * 2026-12-05; go-forward only, cut over at VoiceAnalyticsService.JITTER_PRAAT_SINCE): a pair of consecutive periods
+     * counts when both lie inside PITCH.MIN_FREQ..MAX_FREQ and within PERIOD_FACTOR of each other; the mean period is
+     * over the periods Praat calls periods (in range, and within PERIOD_FACTOR of each neighbour, a run's edge being a
+     * neighbour that fails). Pairs never span two runs of marks.
      *
      * It replaced (2026-11-06) the period-to-period difference of whole 30 ms WINDOWS' integer-lag pitch estimates on
      * a 7.5 ms hop, unvoiced windows included — the variation of the pitch contour and its quantization, not of the
@@ -1133,38 +1254,54 @@ export class MetricsCalculator {
     }
 
     /**
-     * The glottal periods (samples) calculateJitter counts and the |difference| of each consecutive pair it counts — the
-     * units daily pooling reads. Pairs lie inside one voiced run, so a pair never spans two runs (or two answers).
+     * The glottal periods (samples) calculateJitter averages and the |difference| of each consecutive pair it counts —
+     * the units daily pooling reads. Pairs lie inside one run of marks, so a pair never spans two runs (or two answers).
      * @param {Array} marks - periodMarks(...)
      * @returns {{periods: number[], diffs: number[]}}
      */
     periodPairs(marks) {
         const minP = this.sampleRate / PITCH.MAX_FREQ, maxP = this.sampleRate / PITCH.MIN_FREQ;
+        const inRange = (P) => P >= minP && P <= maxP;
+        const close = (p, q) => Math.max(p, q) / Math.min(p, q) <= PERIOD_FACTOR;
         const periods = [], diffs = [];
         for (const run of marks) {
-            let prev = null;
-            for (let k = 1; k < run.length; k++) {
-                const P = run[k].pos - run[k - 1].pos;
-                if (P < minP || P > maxP) { prev = null; continue; }
-                periods.push(P);
-                if (prev !== null && Math.max(P, prev) / Math.min(P, prev) <= PERIOD_FACTOR) diffs.push(Math.abs(P - prev));
-                prev = P;
+            const P = [];
+            for (let k = 1; k < run.length; k++) P.push(run[k].pos - run[k - 1].pos);
+            for (let k = 0; k < P.length; k++) {
+                if (inRange(P[k]) && k > 0 && k < P.length - 1 && close(P[k - 1], P[k]) && close(P[k + 1], P[k])) periods.push(P[k]);
+                if (k > 0 && inRange(P[k - 1]) && inRange(P[k]) && close(P[k - 1], P[k])) diffs.push(Math.abs(P[k] - P[k - 1]));
             }
         }
         return { periods, diffs };
     }
 
     /**
-     * The cycle peak amplitudes calculateShimmer counts and the |difference| of each consecutive pair it counts — the
-     * units daily pooling reads; pairs never span two voiced runs.
-     * @param {Array} marks - periodMarks(...)
+     * The amplitudes calculateShimmer averages and the |difference| of each consecutive pair it counts — the units
+     * daily pooling reads; pairs never span two runs of marks. Praat's AmplitudeTier from a point process: a mark gets
+     * an amplitude when the periods on both sides are inside PITCH.MIN_FREQ..MAX_FREQ and within PERIOD_FACTOR of each
+     * other; the amplitude is the Hann-weighted RMS from AMPLITUDE_HALF_SPAN of the period before to AMPLITUDE_HALF_SPAN
+     * of the period after. Consecutive amplitudes pair within AMPLITUDE_FACTOR.
+     * @param {Float32Array} audioData - The buffer the marks were placed on.
+     * @param {Array} marks - peakMarks(audioData)
      * @returns {{amps: number[], diffs: number[]}}
      */
-    amplitudePairs(marks) {
+    amplitudePairs(audioData, marks) {
+        const minP = this.sampleRate / PITCH.MAX_FREQ, maxP = this.sampleRate / PITCH.MIN_FREQ;
+        const inRange = (P) => P >= minP && P <= maxP;
         const amps = [], diffs = [];
         for (const run of marks) {
             let prev = null;
-            for (const { amp } of run) {
+            for (let i = 1; i < run.length - 1; i++) {
+                const t = run[i].pos, p1 = t - run[i - 1].pos, p2 = run[i + 1].pos - t;
+                if (!(inRange(p1) && inRange(p2) && Math.max(p1, p2) / Math.min(p1, p2) <= PERIOD_FACTOR)) { prev = null; continue; }
+                const a0 = t - AMPLITUDE_HALF_SPAN * p1, b0 = t + AMPLITUDE_HALF_SPAN * p2;
+                let s = 0, ws = 0;
+                for (let j = Math.max(0, Math.ceil(a0)); j <= Math.min(audioData.length - 1, Math.floor(b0)); j++) {
+                    const ph = j < t ? (j - a0) / (t - a0) : (b0 - j) / (b0 - t);
+                    const w = 0.5 - 0.5 * Math.cos(Math.PI * ph);
+                    s += w * audioData[j] * audioData[j]; ws += w;
+                }
+                const amp = ws > 0 ? Math.sqrt(s / ws) : 0;
                 if (!(amp > 0)) { prev = null; continue; }
                 amps.push(amp);
                 if (prev !== null && Math.max(amp, prev) / Math.min(amp, prev) <= AMPLITUDE_FACTOR) diffs.push(Math.abs(amp - prev));
@@ -1175,20 +1312,22 @@ export class MetricsCalculator {
     }
 
     /**
-     * LOCAL SHIMMER, the standard definition: the mean absolute difference between consecutive periods' peak
-     * amplitudes divided by the mean amplitude — on periodMarks' cycles (each cycle's peak |sample|). A pair counts only
-     * within AMPLITUDE_FACTOR of each other, never across two voiced runs. A ratio of amplitudes, so the mic's gain
-     * cancels.
+     * LOCAL SHIMMER, the standard definition: the mean absolute difference between consecutive amplitudes divided by
+     * the mean amplitude, by Praat's "Get shimmer (local)" rules (Ed's ruling, 2026-12-05; go-forward only, cut over at
+     * VoiceAnalyticsService.SHIMMER_PRAAT_SINCE): amplitudes as amplitudePairs reads them, a pair counting only within
+     * AMPLITUDE_FACTOR of each other, never across two runs of marks, read at peakMarks. A ratio of amplitudes, so the
+     * mic's gain cancels. It replaced each cc cycle's peak |sample| with the pairs unguarded by the periods (3,911 clips
+     * over our floors, 2026-12-05: a median 5.2 % off Praat's shimmer then, 3.6 % now).
      *
      * It replaced (2026-11-06) the difference of consecutive 10 ms RMS windows over the whole region, silence and
      * syllable envelopes included — the loudness contour, not the cycle (the real clip read 0.55).
      * @param {Float32Array} audioData - Full recording PCM data.
-     * @param {Array} [marks] - periodMarks(audioData), when the caller has them.
-     * @returns {number|null} shimmer as a fraction (0.04 = 4 %); null under three periods.
+     * @param {Array} [marks] - peakMarks(audioData), when the caller has them.
+     * @returns {number|null} shimmer as a fraction (0.04 = 4 %); null under three amplitudes.
      */
-    calculateShimmer(audioData, marks = this.periodMarks(audioData)) {
+    calculateShimmer(audioData, marks = this.peakMarks(audioData)) {
         const METHOD_NAME = 'calculateShimmer';
-        const u = this.amplitudePairs(marks);
+        const u = this.amplitudePairs(audioData, marks);
         const peaks = u.amps.length, pairs = u.diffs.length;
         let ampSum = 0, diffSum = 0;
         for (const a of u.amps) ampSum += a;

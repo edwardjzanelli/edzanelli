@@ -197,7 +197,7 @@ export const METRICS = [
   {
     key: "voiceQuality.harmonic_to_noise", path: ["voiceQuality", "harmonic_to_noise"], group: "Voice quality", title: "Harmonics to noise",
     format: fixed(1), unit: "dB",
-    definition: "How much of your voiced sound was clean tone rather than breath and noise.",
+    definition: "How much of your voiced sound was clean tone rather than breath and noise. I measure it the way the speech-science tool Praat does (its “To Harmonicity (ac)”), so my number can be checked against Praat’s.",
     why: "A breathier or hoarser voice has more noise in it, and this falls.",
     moves: "Colds, hoarseness and tiredness lower it; background noise and a distant mic lower it too.",
   },
@@ -211,7 +211,7 @@ export const METRICS = [
   {
     key: "voiceQuality.jitter", path: ["voiceQuality", "jitter"], group: "Voice quality", title: "Jitter",
     format: percent(2), unit: "%",
-    definition: `How much the length of one vocal fold vibration differs from the next, on average. ${PERIODS_NOTE}`,
+    definition: `How much the length of one vocal fold vibration differs from the next, on average. ${PERIODS_NOTE} Like Praat, I leave out any pair where one is more than 1.3 times as long as the other, so a break in the voice doesn’t count as roughness.`,
     why: "A steadier voice has less of it; roughness and strain add to it.",
     moves: "Hoarseness, illness and tiredness raise it; it rises at the starts and ends of words, so talking reads higher than reading.",
     note: CONNECTED,
@@ -219,7 +219,7 @@ export const METRICS = [
   {
     key: "voiceQuality.shimmer", path: ["voiceQuality", "shimmer"], group: "Voice quality", title: "Shimmer",
     format: percent(1), unit: "%",
-    definition: `How much the strength of one vocal fold vibration differs from the next, on average. ${PERIODS_NOTE}`,
+    definition: `How much the strength of one vocal fold vibration differs from the next, on average. ${PERIODS_NOTE} Like Praat, I leave out any pair where one is more than 1.6 times as strong as the other.`,
     why: "A steadier voice has less of it; breathiness and weakness add to it.",
     moves: "Hoarseness, illness and tiredness raise it; background noise and a distant mic raise it too.",
     note: CONNECTED,

@@ -4,7 +4,7 @@
 //
 // ══ A DAY'S ANSWERS, POOLED (Ed's ruling, 2026-11-08) ═════════════════════════════════════════════════════════════
 //
-// One check-in answer is too short for several metrics (ReliabilityFloors: jitter needs 458 glottal periods, the
+// One check-in answer is too short for several metrics (ReliabilityFloors: HNR needs 527 voiced frames, the
 // p95 pitch 701 voiced frames, the rate variability more 1 s windows than any answer has); a day of his answers is not.
 // Each answer's measurement (measurePcm with `units: true`) also emits its UNITS — the frames, windows, periods and
 // pauses its own per-answer metrics are computed from — and measurePooled computes the same metrics from the units of
@@ -26,11 +26,14 @@
 //
 // Pure: no state, no logger, no I/O.
 
-import { percentile, inflectionScoreOf, HNR_MAX_R, PITCH_SPREAD_STATISTIC } from './MetricsCalculator.js';
+import { percentile, inflectionScoreOf, PITCH_SPREAD_STATISTIC } from './MetricsCalculator.js';
 import { applyReliabilityFloors, POOLED_FLOORS, POOLED_SPEECH, POOLED_METRIC_PATHS } from './ReliabilityFloors.js';
 
-/** The version of the units' shape: a pool refuses units of another version (they would not mean the same). */
-export const UNITS_VERSION = 1;
+/**
+ * The version of the units' shape: a pool refuses units of another version (they would not mean the same). 2
+ * (2026-12-05): HNR units are Praat's per-frame dB (hnr.db), shimmer's amplitudes Praat's windowed RMS at peakMarks.
+ */
+export const UNITS_VERSION = 2;
 
 /**
  * SYLLABLES OF ONE WRITTEN WORD, from its spelling: vowel groups (y a vowel except initial), less a silent final e
@@ -108,7 +111,7 @@ export function answerUnits(mc, audioData, span, speech, { words = null, wordTim
     const levelDb = asl ? 10 * Math.log10(asl.levelPower) : null;
     // jitter / shimmer: period pairs and amplitude pairs inside this answer's voiced runs
     const marks = mc.periodMarks(speech);
-    const jit = mc.periodPairs(marks), shim = mc.amplitudePairs(marks);
+    const jit = mc.periodPairs(marks), shim = mc.amplitudePairs(speech, mc.peakMarks(speech));
     // centroid: the voiced 1024-sample windows (calculateVoiceQualityMetrics reads none under 1024 samples)
     const centroid = speech.length >= 1024 ? mc.calculateAverageSpectralCentroid(speech, mc.voicedFrames(speech)).values : [];
     // rate: this answer's word groups (its timed words, never across its pauses); no timed words, no groups
@@ -121,7 +124,7 @@ export function answerUnits(mc, audioData, span, speech, { words = null, wordTim
         pauses: pz ? pz.intervals.map(([a, b]) => b - a) : [],
         pitch: { f0, st },
         volume: { db: dbValues, rel: levelDb === null ? [] : dbValues.map((d) => d - levelDb) },
-        hnr: { r: mc.harmonicCorrelations(speech) },
+        hnr: { db: mc.harmonicityFrames(speech) },
         jitter: jit,
         shimmer: shim,
         glottalPeriods: marks.reduce((n, run) => n + Math.max(0, run.length - 1), 0),
@@ -197,9 +200,9 @@ export function poolReadings(unitsFromAnswers) {
     }
 
     // voice quality
-    const rs = cat(list, (u) => u.hnr.r);
-    let hnr = null;
-    if (rs.length) { const r = Math.min(HNR_MAX_R, Math.max(1 - HNR_MAX_R, sum(rs) / rs.length)); hnr = Number((10 * Math.log10(r / (1 - r))).toFixed(1)); }
+    // HNR: the mean of every answer's per-frame dB, as calculateHarmonicToNoiseRatio averages one answer's
+    const hdb = cat(list, (u) => u.hnr.db);
+    const hnr = hdb.length ? Number((sum(hdb) / hdb.length).toFixed(1)) : null;
     const periods = cat(list, (u) => u.jitter.periods), pDiffs = cat(list, (u) => u.jitter.diffs);
     const jitter = periods.length < 3 || pDiffs.length < 1 ? null : Number(((sum(pDiffs) / pDiffs.length) / (sum(periods) / periods.length)).toFixed(4));
     const amps = cat(list, (u) => u.shimmer.amps), aDiffs = cat(list, (u) => u.shimmer.diffs);

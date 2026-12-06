@@ -5,7 +5,7 @@
   "min_words": 4,
   "placeholder": "{{transcript}}",
   "source": {
-    "commit": "1b477cc42afdc47a5b4ffce01aed1c6e0fdd2dd4",
+    "commit": "3bfad86c3c7bc1e0edc0c676c33051e17d90c3e0",
     "prompt_and_max_tokens_and_min_words": "packages/voice/src/SentimentAnalyzer.js",
     "model": "packages/orchestrator/src/scheduler/SchedulerInit.js"
   }

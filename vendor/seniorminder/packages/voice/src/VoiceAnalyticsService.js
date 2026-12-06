@@ -20,6 +20,27 @@ const MODULE_NAME = 'VoiceAnalyticsService';
 const { VOICE_ANALYTICS } = VoiceConstants;
 
 /**
+ * THE wpm CUTOVER (Ed's ruling, 2026-12-05): from local midnight 2026-12-05 in America/Los_Angeles, wpm divides by
+ * speech-active time (the span less its pauses); before it, by the whole span. The two are not the same number, so a wpm
+ * baseline averages only analyses whose analyzedAt is on or after this instant. Old rows stay as written; every other
+ * metric still averages every analysis. 2026-12-05 is in Pacific Standard Time, so local midnight is UTC−08:00.
+ */
+export const WPM_ACTIVE_DIVISOR_SINCE = '2026-12-05T00:00:00-08:00';
+const WPM_ACTIVE_DIVISOR_SINCE_MS = Date.parse(WPM_ACTIVE_DIVISOR_SINCE);
+
+/**
+ * THE PRAAT CUTOVERS (Ed's ruling, 2026-12-05), applied as WPM_ACTIVE_DIVISOR_SINCE is: from local midnight 2026-12-05
+ * in America/Los_Angeles, HNR is Praat's "To Harmonicity (ac)" (per-frame dB, averaged in dB), and local jitter and
+ * shimmer follow Praat's period and amplitude rules (MetricsCalculator.periodMarks / periodPairs / amplitudePairs).
+ * Before it, each was a different number for the same voice, so each baseline averages only analyses on or after its
+ * cutover; with none, the baseline value is null. Inflection is computed from HNR (inflectionScoreOf), so it cuts over
+ * with HNR. Old rows stay as written; no schema change.
+ */
+export const HNR_PRAAT_SINCE = '2026-12-05T00:00:00-08:00';
+export const JITTER_PRAAT_SINCE = '2026-12-05T00:00:00-08:00';
+export const SHIMMER_PRAAT_SINCE = '2026-12-05T00:00:00-08:00';
+
+/**
  * Voice analysis result structure
  * @typedef {Object} VoiceAnalysisResult
  * @property {number} speechStart - Speech start time in seconds
@@ -437,10 +458,19 @@ export class VoiceAnalyticsService {
                 `Using ${qualityAnalyses.length} of ${analyses.length} recordings for baseline (filtered by quality)`);
         }
         
-        // Average each metric across all quality analyses
+        // wpm: only analyses measured on or after WPM_ACTIVE_DIVISOR_SINCE (an analyzedAt that does not parse is not
+        // shown to be after it). None with a wpm: the baseline has no wpm, null, never an average of old rows or a 0.
+        const since = (iso, read) => {
+            const ms = Date.parse(iso);
+            const values = qualityAnalyses.filter(a => Date.parse(a.analyzedAt) >= ms).map(read).filter(v => Number.isFinite(v));
+            return values.length > 0 ? this.average(values) : null;
+        };
+        const wpmBaseline = since(WPM_ACTIVE_DIVISOR_SINCE, a => a.cadence?.wpm);
+
+        // Average each other metric across all quality analyses
         const baseline = {
             cadence: {
-                wpm: this.average(qualityAnalyses.map(a => a.cadence?.wpm)),
+                wpm: wpmBaseline,
                 pause_duration_avg: this.average(qualityAnalyses.map(a => a.cadence?.pause_duration_avg)),
                 speaking_time_ratio: this.average(qualityAnalyses.map(a => a.cadence?.speaking_time_ratio))
             },
@@ -454,7 +484,13 @@ export class VoiceAnalyticsService {
                 mean_db: this.average(qualityAnalyses.map(a => a.volume?.mean_db)),
                 std_dev: this.average(qualityAnalyses.map(a => a.volume?.std_dev))
             },
-            inflection: this.average(qualityAnalyses.map(a => a.inflection)),
+            // HNR, jitter, shimmer and inflection (computed from HNR): only analyses on or after their Praat cutover
+            voiceQuality: {
+                harmonic_to_noise: since(HNR_PRAAT_SINCE, a => a.voiceQuality?.harmonic_to_noise),
+                jitter: since(JITTER_PRAAT_SINCE, a => a.voiceQuality?.jitter),
+                shimmer: since(SHIMMER_PRAAT_SINCE, a => a.voiceQuality?.shimmer)
+            },
+            inflection: since(HNR_PRAAT_SINCE, a => a.inflection),
             sampleCount: qualityAnalyses.length,
             totalProvided: analyses.length,
             establishedAt: new Date().toISOString()

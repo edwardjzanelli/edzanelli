@@ -1,7 +1,7 @@
 {
   "source": "SeniorMinder",
-  "commit": "1b477cc42afdc47a5b4ffce01aed1c6e0fdd2dd4",
-  "date": "2026-12-05T21:18:30.666Z",
+  "commit": "3bfad86c3c7bc1e0edc0c676c33051e17d90c3e0",
+  "date": "2026-12-06T03:04:26.772Z",
   "syncedBy": "scripts/sync-seniorminder-voice.mjs",
   "note": "Generated. Do not edit anything under vendor/seniorminder by hand; run the sync script again.",
   "benchNeeds": [
@@ -87,15 +87,15 @@
     },
     {
       "path": "packages/voice/src/MetricsCalculator.js",
-      "sha256": "9180138deae3a6371b4d64d302a568051769b6255529b885595659ad05cf3c79"
+      "sha256": "33f564ef8571cae13315f0e571695992ab1efabb837813efe4db6c30c342e625"
     },
     {
       "path": "packages/voice/src/Pooling.js",
-      "sha256": "936a40ecdc2e4f028e013543576ed45aa4ef64e04d0f94a4a014b36c490a2095"
+      "sha256": "f5827ca0a484e730bd9e9201c4dba35817380b923c6aadf82c15343f08211532"
     },
     {
       "path": "packages/voice/src/ReliabilityFloors.js",
-      "sha256": "e8d4a6377baf90a36acc2c863f9f7058cfa8b66fb3971f821089d6143c08b0e9"
+      "sha256": "ff7c4aaea067b041e2a2cdee197bba486a4a52bec8616eda2148bf73f17d8d99"
     },
     {
       "path": "packages/voice/src/SentimentAnalyzer.js",
@@ -107,7 +107,7 @@
     },
     {
       "path": "packages/voice/src/VoiceAnalyticsService.js",
-      "sha256": "3094114e846c41fdb2143647500720ea294da43fa6965887642d8ad1b058db2a"
+      "sha256": "2c9c58621fac7aa122a75d38165e023a7890d0112709068d6072d278362d0e30"
     },
     {
       "path": "packages/voice/src/WordCount.js",

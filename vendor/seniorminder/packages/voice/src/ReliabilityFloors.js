@@ -57,10 +57,14 @@ export const FLOORS = Object.freeze({
     'volume.p5_db': { evidence: 'volumeWindows', min: 85, tolerance: '±4 dB' },   // split-half (10)
     'volume.p95_db': { evidence: 'volumeWindows', min: 399, tolerance: '±3 dB' },   // pairs 28; raised by split-half (-22.2 vs -19.0 dBFS at 392) (9)
     'volume.p5_p95_range_db': { evidence: 'volumeWindows', min: 73, tolerance: '±4 dB' },   // split-half (11)
-    'voiceQuality.harmonic_to_noise': { evidence: 'voicedFrames', min: 141, tolerance: '±2 dB' },   // split-half (12)
+    // The three below were re-derived 2026-12-05 when HNR, jitter and shimmer moved to Praat's methods: the same pairs
+    // and split-half, the same 38 recordings, the same tolerances (--metrics). The same run on the code before the
+    // change read the old floors exactly (141, 458, 392), so the list is the one they were derived on. Inflection, which
+    // reads HNR, was re-derived too and stays 110.
+    'voiceQuality.harmonic_to_noise': { evidence: 'voicedFrames', min: 527, tolerance: '±2 dB' },   // split-half (9); was 141 under the tracker's r at its period
     'voiceQuality.spectral_centroid': { evidence: 'centroidWindows', min: 65, tolerance: '±15 %' },   // pairs 11; raised by split-half (2144 vs 2572 Hz at 63) (10)
-    'voiceQuality.jitter': { evidence: 'glottalPeriods', min: 458, tolerance: '±0.01 (1 point of jitter)' },   // split-half (9)
-    'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: 392, tolerance: '±0.03 (3 points of shimmer)' },   // pairs 98; raised by split-half (0.128 vs 0.181 at 385) (9)
+    'voiceQuality.jitter': { evidence: 'glottalPeriods', min: 196, tolerance: '±0.01 (1 point of jitter)' },   // pairs 62; raised by split-half (0.026 vs 0.037 at 183) (11); was 458
+    'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: 225, tolerance: '±0.03 (3 points of shimmer)' },   // split-half (10), amplitudes at peakMarks (604 at the cc marks); was 392 (pairs 98, raised by split-half)
     'inflection': { evidence: 'voicedFrames', min: 110, tolerance: '±1 on 0-10' },   // split-half (17), on pitch.variation_st; also needs every input recorded (pitch.mean_hz: 625 frames)
     // REMOVED (Ed's ruling: a metric that reaches no floor is not computed or stored): cadence.pause_count (halves 19
     // vs 26 pauses at 29.9 s each) and cadence.pause_duration_total (5.10 vs 5.53 s) — both grow with the span, so
@@ -167,6 +171,11 @@ export const POOLED_TOLERANCE = Object.freeze({
  * whole-pool halves, 75.6 s, read 0.35 vs 0.57 s).
  * `tolerance` is what the halves agree within at that multiple; a ±35 % tolerance at 3x (105 %) admits any two
  * positive values.
+ * Jitter and shimmer were re-derived 2026-12-05 when they moved to Praat's rules (voice-pooled-floors.mjs --no-words
+ * --scales 1,1.5,2,3 on the same 96 pieces; the code before the change re-read this whole curve exactly): jitter
+ * {1: 233, 1.5: 129, 2: 129, 3: 129} became the row below, shimmer {1: 1453, 1.5: 129, 2: 129, 3: 129} too (its
+ * amplitudes at peakMarks; at the cc marks the row read {1: 296, 1.5: 111, 2: 111, 3: 111}). HNR under Praat's method
+ * and inflection re-read their rows unchanged.
  */
 export const POOLED_FLOOR_CURVE = Object.freeze({
     'cadence.pause_duration_median': { evidence: 'spanSeconds', min: { 1: Infinity, 1.5: Infinity, 2: Infinity, 3: 57.35 }, tolerance: { 1: '±0.10 s', 1.5: '±0.15 s', 2: '±0.20 s', 3: '±0.30 s' } },
@@ -184,8 +193,8 @@ export const POOLED_FLOOR_CURVE = Object.freeze({
     'volume.p5_p95_range_db': { evidence: 'volumeWindows', min: { 1: 49, 1.5: 49, 2: 49, 3: 49 }, tolerance: { 1: '±4 dB', 1.5: '±6 dB', 2: '±8 dB', 3: '±12 dB' } },
     'voiceQuality.harmonic_to_noise': { evidence: 'voicedFrames', min: { 1: 1103, 1.5: 120, 2: 106, 3: 106 }, tolerance: { 1: '±2 dB', 1.5: '±3 dB', 2: '±4 dB', 3: '±6 dB' } },
     'voiceQuality.spectral_centroid': { evidence: 'centroidWindows', min: { 1: 83, 1.5: 23, 2: 23, 3: 23 }, tolerance: { 1: '±15 %', 1.5: '±22.5 %', 2: '±30 %', 3: '±45 %' } },
-    'voiceQuality.jitter': { evidence: 'glottalPeriods', min: { 1: 233, 1.5: 129, 2: 129, 3: 129 }, tolerance: { 1: '±0.01', 1.5: '±0.015', 2: '±0.02', 3: '±0.03' } },
-    'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: { 1: 1453, 1.5: 129, 2: 129, 3: 129 }, tolerance: { 1: '±0.03', 1.5: '±0.045', 2: '±0.06', 3: '±0.09' } },
+    'voiceQuality.jitter': { evidence: 'glottalPeriods', min: { 1: 172, 1.5: 111, 2: 111, 3: 111 }, tolerance: { 1: '±0.01', 1.5: '±0.015', 2: '±0.02', 3: '±0.03' } },
+    'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: { 1: 1270, 1.5: 111, 2: 111, 3: 111 }, tolerance: { 1: '±0.03', 1.5: '±0.045', 2: '±0.06', 3: '±0.09' } },
     // inflection's own floor; it is also recorded only when every input is (pitch.mean_hz is the long one)
     'inflection': { evidence: 'voicedFrames', min: { 1: 106, 1.5: 106, 2: 106, 3: 106 }, tolerance: { 1: '±1 on 0-10', 1.5: '±1.5 on 0-10', 2: '±2 on 0-10', 3: '±3 on 0-10' } },
 });
