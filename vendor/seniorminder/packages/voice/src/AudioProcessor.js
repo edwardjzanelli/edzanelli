@@ -128,14 +128,33 @@ export class AudioProcessor {
             throw new Error('AudioProcessor requires ffmpegLocator option with a getPath() method');
         }
         this.ffmpegLocator = options.ffmpegLocator;
+        // In-process WAV reader (2026-12-06), injected by the caller so this module stays free of fs (the browser
+        // bundle): async (file) => {samples, sampleRate, channels, format} (common/WavDecoder.decodeWav of the bytes).
+        this.wavReader = typeof options.wavReader === 'function' ? options.wavReader : null;
 
         this.sampleRate = AUDIO.SAMPLE_RATE;
     }
-    
+
+    /**
+     * The file's samples as 16 kHz mono float. A 16 kHz mono WAV of 16-bit PCM or 32-bit float is read in process by
+     * the injected wavReader: the same samples ffmpeg's f32le gives (s16 / 32768, f32 as is), without spawning
+     * ffmpeg. That spawn was the fixed cost of every answer (2026-12-06, mimma: 72 ms of a 0.5 s answer's 131 ms;
+     * scripts/voice-metrics-timing.mjs). Anything else (another rate, channels or sample format, no reader, a read
+     * error) goes through ffmpeg as before, which resamples and downmixes.
+     */
     async getAudioData(audioFile) {
         const METHOD_NAME = 'getAudioData';
         await AppLogger.debug(MODULE_NAME, METHOD_NAME, `Getting audio data from: ${audioFile}`);
-        
+        if (this.wavReader && /\.wav$/i.test(audioFile)) {
+            try {
+                const w = await this.wavReader(audioFile);
+                if (w && w.sampleRate === this.sampleRate && w.channels === 1 && (w.format === 's16' || w.format === 'f32')) return w.samples;
+                await AppLogger.debug(MODULE_NAME, METHOD_NAME, `Not read in process (${w?.sampleRate} Hz, ${w?.channels} ch, ${w?.format}): ffmpeg`);
+            } catch (err) {
+                await AppLogger.debug(MODULE_NAME, METHOD_NAME, `Not read in process (${err.message}): ffmpeg`);
+            }
+        }
+
         return new Promise((resolve, reject) => {
             const ffmpegProcess = spawn(this.ffmpegLocator.getPath(), [
                 '-i', audioFile,

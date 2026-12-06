@@ -86,7 +86,8 @@ export class VoiceAnalyticsService {
         }
         this.ffmpegLocator = options.ffmpegLocator;
 
-        this.audioProcessor = new AudioProcessor({ ffmpegLocator: this.ffmpegLocator });
+        // options.wavReader: the in-process WAV reader (AudioProcessor.getAudioData), injected so no fs enters this module
+        this.audioProcessor = new AudioProcessor({ ffmpegLocator: this.ffmpegLocator, wavReader: options.wavReader });
         this.metricsCalculator = new MetricsCalculator();
         this.transcriber = null; // Lazy load
         

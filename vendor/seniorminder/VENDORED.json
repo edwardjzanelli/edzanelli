@@ -1,7 +1,7 @@
 {
   "source": "SeniorMinder",
-  "commit": "3bfad86c3c7bc1e0edc0c676c33051e17d90c3e0",
-  "date": "2026-12-06T03:04:26.772Z",
+  "commit": "14ba09b2d687d165e34b20bdcb0b22bb16fc1568",
+  "date": "2026-12-06T06:31:52.496Z",
   "syncedBy": "scripts/sync-seniorminder-voice.mjs",
   "note": "Generated. Do not edit anything under vendor/seniorminder by hand; run the sync script again.",
   "benchNeeds": [
@@ -75,7 +75,7 @@
     },
     {
       "path": "packages/voice/src/AudioProcessor.js",
-      "sha256": "b40b1f8e0f3dfae876c0d344b65c9edffd60342f411aa35e0c217cebeb7f6f36"
+      "sha256": "3387a0ac9d268736523a8e8b38b2f03ed155f8cd36d9069fa75458c472f5ce2e"
     },
     {
       "path": "packages/voice/src/EnhancedProcessingService.js",
@@ -87,7 +87,7 @@
     },
     {
       "path": "packages/voice/src/MetricsCalculator.js",
-      "sha256": "33f564ef8571cae13315f0e571695992ab1efabb837813efe4db6c30c342e625"
+      "sha256": "4f041af13eb5abf9091c6c4645feb66736a4335e58738679f8d4e965d07c97ea"
     },
     {
       "path": "packages/voice/src/Pooling.js",
@@ -107,7 +107,7 @@
     },
     {
       "path": "packages/voice/src/VoiceAnalyticsService.js",
-      "sha256": "2c9c58621fac7aa122a75d38165e023a7890d0112709068d6072d278362d0e30"
+      "sha256": "9e958ba7eaaef0e27da783e5683c9f421ba0302344c950d3f386ca4576de45fd"
     },
     {
       "path": "packages/voice/src/WordCount.js",

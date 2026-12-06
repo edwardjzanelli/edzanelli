@@ -140,6 +140,60 @@ export function magnitudeSpectrumFft(x) {
     return out;
 }
 
+/** FFT plans per size N: bit-reversal, twiddles and the work arrays (one set per N; the code is synchronous). */
+const _fftPlans = new Map();
+function fftPlan(N) {
+    let p = _fftPlans.get(N);
+    if (p) return p;
+    const log = Math.round(Math.log2(N)), rev = new Uint32Array(N);
+    for (let i = 0; i < N; i++) { let r = 0; for (let b = 0; b < log; b++) r |= ((i >> b) & 1) << (log - 1 - b); rev[i] = r; }
+    const cos = new Float64Array(N / 2), sin = new Float64Array(N / 2);
+    for (let i = 0; i < N / 2; i++) { cos[i] = Math.cos(2 * Math.PI * i / N); sin[i] = Math.sin(2 * Math.PI * i / N); }
+    p = { N, rev, cos, sin, re: new Float64Array(N), im: new Float64Array(N) };
+    _fftPlans.set(N, p);
+    return p;
+}
+/** In-place iterative radix-2 complex FFT on the plan's work arrays; inverse unscaled. */
+function fftInPlace(p, inverse) {
+    const { N, rev, cos, sin, re, im } = p;
+    for (let i = 0; i < N; i++) { const j = rev[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let size = 2; size <= N; size <<= 1) {
+        const h = size >> 1, step = N / size;
+        for (let s = 0; s < N; s += size) {
+            for (let k = 0; k < h; k++) {
+                const c = cos[k * step], sn = inverse ? sin[k * step] : -sin[k * step];
+                const b = s + k + h, xr = re[b] * c - im[b] * sn, xi = re[b] * sn + im[b] * c;
+                re[b] = re[s + k] - xr; im[b] = im[s + k] - xi; re[s + k] += xr; im[s + k] += xi;
+            }
+        }
+    }
+}
+/**
+ * THE AUTOCORRELATION OF ONE FRAME, BY FFT (2026-12-06): out[t] = Σ_i a[i]·a[i+t] for t = 0..maxLag over the first L
+ * samples of a, as the direct sum, through a zero-padded FFT of the next power of two ≥ L + maxLag + 1 (no wrap-around).
+ * The direct sums cost L·maxLag per frame and were 87 % of an answer's metric time (scripts/voice-metrics-timing.mjs,
+ * mimma: 0.15 s per second of dense speech); this is 4.5x faster on a 75 ms HNR frame. It differs from the direct sum
+ * only in rounding (at most 3e-15 of out[0]), and every reported value of 78 kept answers and 600 comparison clips
+ * came out identical, every evidence count and unit count too (2026-12-06, against the direct sums' code). Pure apart
+ * from the shared work arrays.
+ * @param {Float64Array} a - the windowed frame.
+ * @param {number} L - samples of a to use.
+ * @param {number} maxLag
+ * @param {Float64Array} out - at least maxLag + 1 long.
+ */
+export function autocorrelationFft(a, L, maxLag, out) {
+    let N = 1;
+    while (N < L + maxLag + 1) N <<= 1;
+    const p = fftPlan(N), { re, im } = p;
+    for (let i = 0; i < L; i++) { re[i] = a[i]; im[i] = 0; }
+    for (let i = L; i < N; i++) { re[i] = 0; im[i] = 0; }
+    fftInPlace(p, false);
+    for (let i = 0; i < N; i++) { re[i] = re[i] * re[i] + im[i] * im[i]; im[i] = 0; }
+    fftInPlace(p, true);
+    for (let t = 0; t <= maxLag; t++) out[t] = re[t] / N;
+    return out;
+}
+
 /**
  * WHICH ROBUST SPREAD pitch.variation_st IS: 'mad' (the median absolute deviation of the semitones) or 'half_p10_p90'
  * (half the distance from their 10th to their 90th percentile). Both were derived on the 38 split-half recordings
@@ -858,7 +912,8 @@ export class MetricsCalculator {
         for (let i = 0; i < L; i++) a[i] = (windowData[i] - mean) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / L));
         const minLag = Math.max(2, Math.floor(this.sampleRate / PITCH.MAX_FREQ));
         const maxLag = Math.min(Math.ceil(this.sampleRate / PITCH.MIN_FREQ), Math.floor(L / 3));
-        const ac = (tau) => { let s = 0; for (let i = 0; i + tau < L; i++) s += a[i] * a[i + tau]; return s; };
+        const acv = autocorrelationFft(a, L, maxLag + 1, new Float64Array(maxLag + 2));
+        const ac = (tau) => acv[tau];
         const r0 = ac(0);
         if (!(r0 > 0)) return [];
         const r = new Float64Array(maxLag + 2);
@@ -1059,8 +1114,11 @@ export class MetricsCalculator {
                 const c = s + (L >> 1);
                 let localPeak = 0;
                 for (let i = Math.max(s, c - half); i < Math.min(s + L, c + half); i++) localPeak = Math.max(localPeak, Math.abs(x[i] - m));
+                // Praat's silence rule first: at 1 or more no r can beat it (r ≤ 1), so the frame is unvoiced unread
+                const unvoiced = Math.max(0, 2 - (globalPeak > 0 ? localPeak / globalPeak : 0) / HARMONICITY.SILENCE_THRESHOLD);
+                if (unvoiced >= 1) continue;
                 for (let i = 0; i < L; i++) a[i] = (x[s + i] - m) * w[i];
-                for (let t = 0; t <= maxLag + 1; t++) { let q = 0; for (let i = 0; i + t < L; i++) q += a[i] * a[i + t]; ac[t] = q; }
+                autocorrelationFft(a, L, maxLag + 1, ac);
                 if (!(ac[0] > 0)) continue;
                 let best = 0;
                 for (let t = minLag; t <= maxLag; t++) {
@@ -1072,7 +1130,6 @@ export class MetricsCalculator {
                     if (peak > 1) peak = 1 / peak;
                     if (peak > best) best = peak;
                 }
-                const unvoiced = Math.max(0, 2 - (globalPeak > 0 ? localPeak / globalPeak : 0) / HARMONICITY.SILENCE_THRESHOLD);
                 if (!(best > unvoiced)) continue;
                 const e = HARMONICITY.R_EPSILON;
                 out.push(best <= e ? -150 : best > 1 - e ? 150 : 10 * Math.log10(best / (1 - best)));
