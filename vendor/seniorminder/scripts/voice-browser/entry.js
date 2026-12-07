@@ -4,11 +4,16 @@
 // over the PCM, then the same withholdAndFloor (clipped or noisy voice quality withheld, then the reliability floors). analyzeAudio decodes a file with ffmpeg and runs Whisper first;
 // here the caller hands over the PCM and, when it has one, the transcript of the same audio.
 //
+// measuredWav is MeasuredWav.measuredWav, unchanged: the samples handed to measureVoice as a float WAV.
+//
 // measurePooled is Pooling.measurePooled, unchanged: the units of several answers (measureVoice with units: true)
 // pooled into one reading on the pooled floors (daily pooling, 2026-11-08).
 
 import { VoiceAnalyticsService, withholdAndFloor } from '../../packages/voice/src/VoiceAnalyticsService.js';
 export { measurePooled } from '../../packages/voice/src/Pooling.js';
+// measuredWav: the exact samples measureVoice read, as a 16 kHz mono 32-bit float WAV, built in the page so a reading
+// can be checked in Praat on the same samples (2026-12-06). Nothing is uploaded.
+export { measuredWav } from '../../packages/voice/src/MeasuredWav.js';
 
 // The constructor only stores the locator; nothing here decodes a file.
 const service = new VoiceAnalyticsService({ ffmpegLocator: { getPath: () => '' } });

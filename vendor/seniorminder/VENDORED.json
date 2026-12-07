@@ -1,7 +1,7 @@
 {
   "source": "SeniorMinder",
-  "commit": "4e938209101d15f61be8896a11b9d0c4468c3f9f",
-  "date": "2026-12-07T02:08:20.851Z",
+  "commit": "3ffe60b5e6bb249eb057337e531e2bfb6b2d3580",
+  "date": "2026-12-07T03:02:50.637Z",
   "syncedBy": "scripts/sync-seniorminder-voice.mjs",
   "note": "Generated. Do not edit anything under vendor/seniorminder by hand; run the sync script again.",
   "benchNeeds": [
@@ -86,6 +86,10 @@
       "sha256": "e574790507c020ad6502d6cddcea8e17491fe58778f8d6acbd8e747d3a3fa04c"
     },
     {
+      "path": "packages/voice/src/MeasuredWav.js",
+      "sha256": "4323db3668dec877f8056ec73a709cebf532545e867f59d18ac69f8563b84c40"
+    },
+    {
       "path": "packages/voice/src/MetricsCalculator.js",
       "sha256": "4f041af13eb5abf9091c6c4645feb66736a4335e58738679f8d4e965d07c97ea"
     },
@@ -127,7 +131,7 @@
     },
     {
       "path": "packages/voice/test/test-voice-browser-parity.js",
-      "sha256": "8e3a178618b656cb4d27c76caaf608b549019b0fb07b2e64b1307e0143080a7a"
+      "sha256": "9f9e1b1b097e71480e2c07965bfc367ec80ddf9efafd28676a6d529b16e158e4"
     },
     {
       "path": "scripts/build-voice-browser.mjs",
@@ -135,7 +139,7 @@
     },
     {
       "path": "scripts/voice-browser/entry.js",
-      "sha256": "e0ccaa3e0212728ac22913e2ba613a7d94176adcdf75da1c7aadb70c66c31f4d"
+      "sha256": "9cdb921a9a9fb46d40a37339e8e36105f13683a02fcc3661ad79f6e358ad8ba0"
     },
     {
       "path": "scripts/voice-browser/package-lock.json",

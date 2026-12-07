@@ -29,6 +29,7 @@ import { decodeWav } from '@seniorminder/common/WavDecoder';
 import { VoiceAnalyticsService, withholdAndFloor } from '../src/VoiceAnalyticsService.js';
 import { METRIC_PATHS } from '../src/ReliabilityFloors.js';
 import { measurePooled } from '../src/Pooling.js';
+import { measuredWav } from '../src/MeasuredWav.js';
 import { buildVoiceBrowser, forbiddenIn } from '../../../scripts/build-voice-browser.mjs';
 
 let pass = 0, fail = 0;
@@ -135,7 +136,7 @@ try {
 }
 if (bundle) {
     const code = fs.readFileSync(out, 'utf8');
-    assert('0a the bundle builds and loads; its two exports are measurePooled and measureVoice', Object.keys(bundle).sort().join(',') === 'measurePooled,measureVoice',
+    assert('0a the bundle builds and loads; its three exports are measurePooled, measureVoice and measuredWav', Object.keys(bundle).sort().join(',') === 'measurePooled,measureVoice,measuredWav',
         `${built.bytes} bytes (${built.gzipBytes} gzipped)`);
     assert('0b its header stamps the source commit and the build date',
         code.startsWith('// voice-health-browser.js') && code.split('\n').slice(0, 3).join('\n').includes(built.commit) && code.includes(`Built: ${built.builtAt}`),
@@ -145,6 +146,13 @@ if (bundle) {
     assert('0c the Node-reference check catches each forbidden shape', shapes.every((s) => forbiddenIn(s).length > 0),
         shapes.map((s) => `${forbiddenIn(s).map((h) => h.name).join('+') || 'MISSED'}`).join(', '));
     assert('0d and the bundle has none', forbiddenIn(code).length === 0, `${forbiddenIn(code).length} hits`);
+    // the download: the bundle's WAV of a buffer is byte for byte the source's, and decodes to the same samples
+    const probe = Float32Array.from({ length: 1601 }, (_, i) => Math.sin(i / 7) * 0.5 + (i % 3) * 1e-7);
+    const a = measuredWav(probe), b = bundle.measuredWav(probe);
+    const back = decodeWav(Buffer.from(b));
+    assert('0e measuredWav: the bundle bytes equal the source bytes, and decodeWav reads back every sample bit for bit',
+        a.length === b.length && a.every((x, i) => x === b[i]) && back.sampleRate === 16000 && back.samples.length === probe.length && back.samples.every((x, i) => Object.is(x, probe[i])),
+        `${b.length} bytes`);
 }
 
 /** Parity on one input, with an optional known answer checked on the bundle's reading. */
