@@ -140,12 +140,36 @@ const cat = (list, f) => { const out = []; for (const u of list) { const v = f(u
  * second over their median. Two candidates were derived on pooled data (scripts/voice-pooled-floors.mjs, 2026-11-08)
  * and the one needing less speech kept: word groups (Whisper tiny.en word timestamps, spelled syllables) agreed between
  * halves from 46 groups — 54.2 s of speech at the least, 71.7 s median; 1 s windows with an onset needed 59 windows,
- * 74.5 s / 92.9 s. Null under two groups.
+ * 74.5 s / 92.9 s. Null under two groups. Since RATE_SPREAD_WITHIN_ANSWER_SINCE the pool reads withinAnswerRateSpread
+ * instead; this stays for the pooled-floor script's other candidate.
  */
 export function halfRangeOverMedian(r) {
     if (r.length < 2) return null;
     const m = percentile(r, 50);
     return m > 0 ? (percentile(r, 90) - percentile(r, 10)) / 2 / m : null;
+}
+
+/**
+ * THE POOLED RATE SPREAD, WITHIN EACH ANSWER (Ed's ruling, 2026-12-06: variation is measured within each answer, then
+ * combined across the day, so pace differences between answers never count as variability). Each word group's rate is
+ * taken relative to its own answer's rate, as the natural log ratio ln(r / m), where m is the median group rate of that
+ * answer; then one spread over the day: half the p10-p90 range of every such log ratio. An answer with fewer than two
+ * groups has no rate of its own to vary around and adds none. For small spreads ln(r / m) is close to (r - m) / m, so
+ * the value reads on the old metric's scale (a fraction of the rate). Cut over at RATE_SPREAD_WITHIN_ANSWER_SINCE.
+ * Pure.
+ * @param {Array<number[]|null>} groupsByAnswer - each answer's word-group rates (syllables per second)
+ * @returns {{spread: number|null, groups: number}} the spread (null under two groups) and the groups it read
+ */
+export function withinAnswerRateSpread(groupsByAnswer) {
+    const rel = [];
+    for (const g of groupsByAnswer) {
+        const r = Array.isArray(g) ? g.filter((v) => v > 0) : [];
+        if (r.length < 2) continue;
+        const m = percentile(r, 50);
+        for (const v of r) rel.push(Math.log(v / m));
+    }
+    if (rel.length < 2) return { spread: null, groups: rel.length };
+    return { spread: (percentile(rel, 90) - percentile(rel, 10)) / 2, groups: rel.length };
 }
 
 /**
@@ -162,14 +186,15 @@ export function poolReadings(unitsFromAnswers) {
     const span = sum(list.map((u) => u.spanSeconds));
     const pauses = cat(list, (u) => u.pauses);
     const pauseTotal = sum(pauses);
-    const groups = cat(list, (u) => u.rate.wordGroups);
+    // rate spread: each group against its own answer's median rate (withinAnswerRateSpread), never across answers
     const anyGroups = list.some((u) => Array.isArray(u.rate.wordGroups));
+    const rate = withinAnswerRateSpread(list.map((u) => u.rate.wordGroups));
     const cadence = span > 0 ? {
         // the MEDIAN pause (Ed, 2026-11-08): the pooled mean never settled (halves still 0.34 vs 0.22 s at 77 s) —
         // one long pause in a day moves the mean, not the median. Per answer the mean stays (pause_duration_avg).
         pause_duration_median: Number((pauses.length ? percentile(pauses, 50) : 0).toFixed(2)),
         speaking_time_ratio: Number(Math.max(0, Math.min(1, (span - pauseTotal) / span)).toFixed(3)),
-        speech_rate_spread_words: (() => { const v = anyGroups ? halfRangeOverMedian(groups) : null; return v === null ? null : Number(v.toFixed(3)); })(),
+        speech_rate_spread_words: anyGroups && rate.spread !== null ? Number(rate.spread.toFixed(3)) : null,
     } : { pause_duration_median: null, speaking_time_ratio: null, speech_rate_spread_words: null };
 
     // pitch: levels from the raw F0; variation from each answer's semitones off its own median
@@ -226,7 +251,7 @@ export function poolReadings(unitsFromAnswers) {
             spanFound: span > 0,
             spanSeconds: span,
             words: wordsKnown.length ? sum(wordsKnown.map((u) => u.words)) : null,
-            wordGroups: groups.length,
+            wordGroups: rate.groups,
             voicedFrames: f0.length,
             glottalPeriods: glottal,
             volumeWindows: db.length,

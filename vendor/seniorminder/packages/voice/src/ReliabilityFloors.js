@@ -180,11 +180,15 @@ export const POOLED_TOLERANCE = Object.freeze({
  * (CENTROID_HANN_SINCE; voice-pooled-floors.mjs --no-words --scales 1,1.5,2,3, same 96 pieces; the code before the
  * change re-read {1: 83, 1.5: 23, 2: 23, 3: 23} exactly): 1x rose to 118 (Richard's first two pieces, 101 windows,
  * read 1063 vs 896 Hz); 1.5x to 3x are unchanged, and every other metric's row re-read the same.
+ * The rate spread over word groups was re-derived 2026-12-06 when it moved within each answer
+ * (RATE_SPREAD_WITHIN_ANSWER_SINCE; voice-pooled-floors.mjs --measure --scales 1,1.5,2,3, the same 96 pieces with tiny.en
+ * word timestamps; the code before the change re-read {1: 46, 1.5: 46, 2: 18, 3: 9} against the {1: 46, 1.5: 29, 2: 17,
+ * 3: 9} in force, word timings and spans having moved since 2026-11-08): the row below; every other row re-read the same.
  */
 export const POOLED_FLOOR_CURVE = Object.freeze({
     'cadence.pause_duration_median': { evidence: 'spanSeconds', min: { 1: Infinity, 1.5: Infinity, 2: Infinity, 3: 57.35 }, tolerance: { 1: '±0.10 s', 1.5: '±0.15 s', 2: '±0.20 s', 3: '±0.30 s' } },
     'cadence.speaking_time_ratio': { evidence: 'spanSeconds', min: { 1: 37.69, 1.5: 27.62, 2: 20.95, 3: 4.12 }, tolerance: { 1: '±0.10', 1.5: '±0.15', 2: '±0.20', 3: '±0.30' } },
-    'cadence.speech_rate_spread_words': { evidence: 'wordGroups', min: { 1: 46, 1.5: 29, 2: 17, 3: 9 }, tolerance: { 1: '±0.10', 1.5: '±0.15', 2: '±0.20', 3: '±0.30' } },
+    'cadence.speech_rate_spread_words': { evidence: 'wordGroups', min: { 1: 64, 1.5: 45, 2: 23, 3: 12 }, tolerance: { 1: '±0.10', 1.5: '±0.15', 2: '±0.20', 3: '±0.30' } },
     'pitch.mean_hz': { evidence: 'voicedFrames', min: { 1: 2929, 1.5: 1284, 2: 428, 3: 120 }, tolerance: { 1: '±1 semitone', 1.5: '±1.5 semitones', 2: '±2 semitones', 3: '±3 semitones' } },
     'pitch.variation_st': { evidence: 'voicedFrames', min: { 1: 1103, 1.5: 106, 2: 106, 3: 106 }, tolerance: { 1: '±35 %', 1.5: '±52.5 %', 2: '±70 %', 3: '±105 %' } },
     'pitch.p5_hz': { evidence: 'voicedFrames', min: { 1: 2929, 1.5: 1103, 2: 802, 3: 802 }, tolerance: { 1: '±2 semitones', 1.5: '±3 semitones', 2: '±4 semitones', 3: '±6 semitones' } },

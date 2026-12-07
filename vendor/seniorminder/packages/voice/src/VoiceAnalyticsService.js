@@ -73,6 +73,15 @@ export const SPEECH_SPAN_NONZERO_FLOOR_SINCE = '2026-12-06T00:00:00-08:00';
  */
 export const CENTROID_HANN_SINCE = '2026-12-06T00:00:00-08:00';
 
+/**
+ * THE RATE-SPREAD CUTOVER (Ed's ruling, 2026-12-06): from local midnight 2026-12-06 in America/Los_Angeles the pooled
+ * cadence.speech_rate_spread_words reads each word group against its own answer's median rate (Pooling.js
+ * withinAnswerRateSpread, the log ratio, then one spread over the day); before it the day's groups were pooled raw,
+ * so a fast answer and a slow one read as variability. A different number for the same day, so its baseline averages
+ * only analyses on or after the later of this and the span cutover. Old rows stay as written; no schema change.
+ */
+export const RATE_SPREAD_WITHIN_ANSWER_SINCE = '2026-12-06T00:00:00-08:00';
+
 /** The later of two cutover instants (ISO strings with offsets). */
 const laterOf = (a, b) => (Date.parse(a) >= Date.parse(b) ? a : b);
 
@@ -523,7 +532,9 @@ export class VoiceAnalyticsService {
             cadence: {
                 wpm: wpmBaseline,
                 pause_duration_avg: since(SPAN, a => a.cadence?.pause_duration_avg),
-                speaking_time_ratio: since(SPAN, a => a.cadence?.speaking_time_ratio)
+                speaking_time_ratio: since(SPAN, a => a.cadence?.speaking_time_ratio),
+                // the pooled rate spread (a pooled day's analysis carries it; one answer's does not): within each answer since its cutover
+                speech_rate_spread_words: since(laterOf(SPAN, RATE_SPREAD_WITHIN_ANSWER_SINCE), a => a.cadence?.speech_rate_spread_words)
             },
             pitch: {
                 mean_hz: since(SPAN, a => a.pitch?.mean_hz),
