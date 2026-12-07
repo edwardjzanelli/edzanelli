@@ -10,6 +10,11 @@ import { OfflineAudioContext } from "node-web-audio-api";
 import {
   CLIP_HOLD_SECONDS,
   GROUP_NOTES,
+  CLIP_LIMIT,
+  QUALITY,
+  SNR_LIMIT_DB,
+  qualityCards,
+  withheldText,
   METRICS,
   QUIET_SECONDS,
   createMeter,
@@ -27,6 +32,7 @@ import {
   usableScores,
 } from "../src/js/voice-logic.js";
 import { METRIC_PATHS } from "../vendor/seniorminder/packages/voice/src/ReliabilityFloors.js";
+import { CLIPPING, NOISE } from "../vendor/seniorminder/packages/voice/src/SignalQuality.js";
 
 const sine = (seconds, rate, hz, amp) => {
   const x = new Float32Array(Math.round(seconds * rate));
@@ -145,7 +151,7 @@ test("results: loudness is two groups, overall loudness and its variation, each 
   assert.deepEqual(keysIn("Overall loudness"), ["volume.mean_db", "volume.p5_db", "volume.p95_db"]);
   assert.deepEqual(keysIn("Loudness variation"), ["volume.std_dev", "volume.p5_p95_range_db"]);
   assert.deepEqual(keysIn("Loudness"), []);
-  assert.deepEqual(Object.keys(GROUP_NOTES), ["Overall loudness", "Loudness variation"]);
+  assert.deepEqual(Object.keys(GROUP_NOTES), ["Recording quality", "Overall loudness", "Loudness variation"]);
   assert.equal(GROUP_NOTES["Overall loudness"], "These mostly reflect how far you are from the microphone and how loud the room is. If they read low, move closer to the microphone, the same advice I’d give a caregiver setting up a device where a senior usually sits. Over time they only mean something if the microphone and where you sit stay the same.");
   assert.equal(GROUP_NOTES["Loudness variation"], "This is how much your loudness moves while you talk. Moving closer or farther from the microphone barely changes it, so it is the loudness reading that holds up from one recording to the next.");
 });
@@ -184,6 +190,39 @@ test("results: a floored metric shows Needs more speech, with its requirement an
   assert.equal(c.unit, undefined, "no unit, because there is no number");
   assert.match(card(resultCards(measurement()), "cadence.speech_rate_variability_windowed").detail, /^Needs 26 one-second windows of speech; this recording had 9\.$/);
   assert.match(card(resultCards(measurement()), "inflection").detail, /average pitch, pitch variation/);
+});
+
+test("recording quality: the page's limits are SeniorMinder's, and the two cards read the evidence", () => {
+  assert.equal(CLIP_LIMIT, CLIPPING.maxFraction);
+  assert.equal(SNR_LIMIT_DB, NOISE.minSnrDb);
+  assert.deepEqual(QUALITY.map((q) => q.key), ["evidence.clippedFraction", "evidence.snrDb"]);
+  const cards = qualityCards({ clippedFraction: 0.0012, snrDb: 34.46 });
+  assert.deepEqual(cards.map((c) => [c.group, c.state, c.value, c.unit]), [["Recording quality", "value", "0.12", "%"], ["Recording quality", "value", "34.5", "dB"]]);
+  assert.match(cards[0].definition, /Over 0\.49%, I don’t record harmonics to noise, jitter, shimmer or brightness/);
+  assert.match(cards[1].definition, /Under 21 dB, I don’t record harmonics to noise, jitter or shimmer/);
+  const none = qualityCards({ clippedFraction: 0, snrDb: null });
+  assert.deepEqual([none[1].state, none[1].value, none[1].unit], ["needs", "Not measured", undefined], "no SNR is never shown as a number");
+  assert.match(GROUP_NOTES["Recording quality"], /echo cancellation, noise suppression and automatic gain all turned off, and nothing is compressed/);
+});
+
+test("recording quality: a clipped or noisy recording's withheld readings say why, and inflection names the input", () => {
+  const m = measurement({
+    floored: [
+      { metric: "voiceQuality.harmonic_to_noise", evidence: "snrDb", have: 14.2, need: "at least 21 dB", reason: "noisy" },
+      { metric: "voiceQuality.jitter", evidence: "snrDb", have: 14.2, need: "at least 21 dB", reason: "noisy" },
+      { metric: "inflection", evidence: "inputs (voiceQuality.harmonic_to_noise)", have: null, need: 110 },
+    ],
+  });
+  m.metrics.voiceQuality.harmonic_to_noise = null;
+  m.metrics.voiceQuality.jitter = null;
+  const cards = resultCards(m);
+  const h = card(cards, "voiceQuality.harmonic_to_noise");
+  assert.deepEqual([h.state, h.value, h.unit], ["withheld", "Not recorded (noisy)", undefined]);
+  assert.equal(h.detail, "The room was too loud for this reading: your speech stood 14.2 dB above it, and I need 21 dB. Turn off a TV or fan, or move closer to the microphone.");
+  assert.equal(card(cards, "inflection").detail, "Built from other readings, and harmonics to noise was not recorded (noisy).");
+  assert.equal(withheldText({ reason: "clipped", have: 0.0123 }), "This recording was clipped: 1.23% of its speech was flattened at the top, more than 0.49%, so I don’t record this reading. Move back from the microphone or speak a little softer.");
+  const file = resultsFile(m, { commit: "c", measuredAt: new Date(2026, 11, 6, 12, 0, 0) });
+  assert.equal(file.metrics["voiceQuality.harmonic_to_noise"].value, null, "a withheld reading downloads as null");
 });
 
 test("results: the real-speech rule's entry states its own requirement", () => {

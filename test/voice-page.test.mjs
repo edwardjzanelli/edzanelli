@@ -231,5 +231,9 @@ test("the loudness cards render as two groups, each heading followed once by its
     assert.equal(kids[i + 2].className, "metric-grid");
     assert.deepEqual(kids[i + 2].children.map((c) => c.children[0].textContent), cards, `${title}: its cards`);
   }
-  assert.equal(notes.length, 2, "no other group has a line");
+  // the recording-quality group comes last, its line first (how the page records), then its two cards
+  const q = at("Recording quality");
+  assert.ok(q > at("Loudness variation") && kids[q + 1].className === "metric-group-note" && kids[q + 1].textContent.startsWith("I record your microphone as raw samples"));
+  assert.deepEqual(kids[q + 2].children.map((c) => c.children[0].textContent), ["Clipping", "Speech above the room"]);
+  assert.equal(notes.length, 3, "no other group has a line");
 });

@@ -91,6 +91,7 @@ const CONNECTED = "Connected speech reads higher than the sustained-vowel figure
 /* A line shown once under a group's heading, above its cards. Absolute loudness and loudness variation are kept
    apart because the microphone's distance moves the first and barely moves the second. */
 export const GROUP_NOTES = {
+  "Recording quality": "I record your microphone as raw samples, with the browser’s echo cancellation, noise suppression and automatic gain all turned off, and nothing is compressed. When you stop, the browser resamples the recording to 16,000 samples a second, and that is what I measure. These two readings say whether the recording itself was good enough for the voice-quality readings above.",
   "Overall loudness": "These mostly reflect how far you are from the microphone and how loud the room is. If they read low, move closer to the microphone, the same advice I’d give a caregiver setting up a device where a senior usually sits. Over time they only mean something if the microphone and where you sit stay the same.",
   "Loudness variation": "This is how much your loudness moves while you talk. Moving closer or farther from the microphone barely changes it, so it is the loudness reading that holds up from one recording to the next.",
 };
@@ -233,6 +234,50 @@ export const METRICS = [
   },
 ];
 
+/* The recording's own quality, read by SeniorMinder's SignalQuality.js (evidence.clippedFraction, evidence.snrDb). Over
+   CLIP_LIMIT clipped, or under SNR_LIMIT_DB, measureVoice leaves out the voice-quality readings, each with its reason.
+   Both limits are SeniorMinder's (SignalQuality CLIPPING.maxFraction, NOISE.minSnrDb); the test holds them equal. */
+export const CLIP_LIMIT = 0.0049;
+export const SNR_LIMIT_DB = 21;
+
+export const QUALITY = [
+  {
+    key: "evidence.clippedFraction", path: ["evidence", "clippedFraction"], group: "Recording quality", title: "Clipping",
+    format: percent(2), unit: "%",
+    definition: `The share of your speech that hit the top of what the recording can hold and was flattened there: runs of three or more samples within 0.1 dB of the limit. Over ${(CLIP_LIMIT * 100).toFixed(2)}%, I don’t record harmonics to noise, jitter, shimmer or brightness, because flattened peaks change all four.`,
+    why: "A clipped recording measures the microphone’s limit, not your voice.",
+    moves: "Speaking very loudly or very close to the microphone raises it; moving back lowers it.",
+  },
+  {
+    key: "evidence.snrDb", path: ["evidence", "snrDb"], group: "Recording quality", title: "Speech above the room",
+    format: fixed(1), unit: "dB",
+    definition: `How far your speech stood above the room’s own sound (the signal-to-noise ratio): your speaking level minus the level of the quietest tenth of the recording, leaving out any stretch of exact digital silence. Under ${SNR_LIMIT_DB} dB, I don’t record harmonics to noise, jitter or shimmer, because room noise fills in the very gaps they measure.`,
+    why: "Noise reads as breathiness and roughness, so a noisy room would look like a rougher voice.",
+    moves: "A TV, a fan or traffic lowers it; moving closer to the microphone raises it. With no pause at all, your own quietest speech counts as the room, so it reads low.",
+  },
+];
+
+/* The two recording-quality cards. A reading the measurement did not produce is never shown as a number. */
+export function qualityCards(evidence) {
+  return QUALITY.map((m) => {
+    const raw = m.path.reduce((v, k) => (v == null ? undefined : v[k]), { evidence });
+    const base = { key: m.key, group: m.group, title: m.title, definition: m.definition, why: m.why, moves: m.moves };
+    if (raw != null && Number.isFinite(raw)) return { ...base, state: "value", value: m.format(raw), unit: m.unit };
+    const detail = m.key === "evidence.snrDb"
+      ? "There was no stretch of room sound to measure it by, so nothing is left out for noise."
+      : "There was nothing in this recording to measure it on.";
+    return { ...base, state: "needs", value: "Not measured", detail };
+  });
+}
+
+/* Why a reading was left out for the recording's quality, in words. Every number comes from the entry itself. */
+export function withheldText(entry) {
+  if (entry.reason === "clipped") {
+    return `This recording was clipped: ${(entry.have * 100).toFixed(2)}% of its speech was flattened at the top, more than ${(CLIP_LIMIT * 100).toFixed(2)}%, so I don’t record this reading. Move back from the microphone or speak a little softer.`;
+  }
+  return `The room was too loud for this reading: your speech stood ${entry.have.toFixed(1)} dB above it, and I need ${SNR_LIMIT_DB} dB. Turn off a TV or fan, or move closer to the microphone.`;
+}
+
 /* What each kind of evidence is, in words, for the "Needs more speech" line. */
 const EVIDENCE = {
   spanSeconds: { what: "seconds of speech from your first word to your last", value: (n) => n.toFixed(1) },
@@ -246,8 +291,9 @@ const EVIDENCE = {
 
 const titleOf = (key) => METRICS.find((m) => m.key === key)?.title.toLowerCase() ?? key;
 
-/* The requirement a floored entry states, in words. Every number in it comes from the entry itself. */
-export function needText(entry) {
+/* The requirement a floored entry states, in words. Every number in it comes from the entry itself. byMetric (every
+   floored entry, by metric) lets a reading built from others say when an input was left out for clipping or noise. */
+export function needText(entry, byMetric = new Map()) {
   const known = EVIDENCE[entry.evidence];
   if (known && typeof entry.need === "number") {
     const had = Number.isFinite(entry.have) ? known.value(entry.have) : "0";
@@ -258,14 +304,20 @@ export function needText(entry) {
   }
   const inputs = entry.evidence.match(/^inputs \((.*)\)$/);
   if (inputs) {
-    const names = inputs[1].split(", ").map(titleOf);
-    return `Built from other readings, and these needed more speech: ${names.join(", ")}.`;
+    const keys = inputs[1].split(", ");
+    const why = (k) => byMetric.get(k)?.reason;
+    const left = keys.filter(why);
+    const short = keys.filter((k) => !why(k));
+    const parts = [];
+    if (left.length) parts.push(left.map((k) => `${titleOf(k)} was not recorded (${why(k)})`).join(", "));
+    if (short.length) parts.push(`these needed more speech: ${short.map(titleOf).join(", ")}`);
+    return `Built from other readings, and ${parts.join("; ")}.`;
   }
   return `Needs more ${entry.evidence}: ${entry.need}; this recording had ${entry.have ?? "none"}.`;
 }
 
-/* One card per metric. state is "value" (a reading), "needs" (under its floor, or nothing to read) or "unavailable"
-   (word rate when Whisper could not run). A card never carries a number the measurement did not produce. */
+/* One card per metric. state is "value" (a reading), "needs" (under its floor, or nothing to read), "withheld" (left
+   out because the recording was clipped or noisy) or "unavailable" (word rate when Whisper could not run). A card never carries a number the measurement did not produce. */
 export function resultCards({ metrics, floored, evidence }, { wordsAvailable = true } = {}) {
   const flooredBy = new Map(floored.map((f) => [f.metric, f]));
   return METRICS.map((m) => {
@@ -278,7 +330,8 @@ export function resultCards({ metrics, floored, evidence }, { wordsAvailable = t
       return { ...base, state: "unavailable", value: "not available", detail: "Whisper could not run in this browser, so there were no words to count." };
     }
     const entry = flooredBy.get(m.key);
-    if (entry) return { ...base, state: "needs", value: "Needs more speech", detail: needText(entry) };
+    if (entry && entry.reason) return { ...base, state: "withheld", value: `Not recorded (${entry.reason})`, detail: withheldText(entry) };
+    if (entry) return { ...base, state: "needs", value: "Needs more speech", detail: needText(entry, flooredBy) };
     const detail = evidence && evidence.spanFound === false
       ? "No speech was found in this recording."
       : "There was nothing in this recording to measure it on.";

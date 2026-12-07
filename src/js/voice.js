@@ -21,6 +21,7 @@ import {
   fileName,
   levelFraction,
   resampleTo16k,
+  qualityCards,
   resultCards,
   resultsFile,
   sentimentCards,
@@ -300,7 +301,7 @@ function renderCards(container, cards) {
 
 function showResults(result, transcript, taken) {
   flow.show({ result, transcript, taken, sentiment: { state: "off" } });
-  renderCards(el.cards, resultCards(result, { wordsAvailable: transcript !== null }));
+  renderCards(el.cards, [...resultCards(result, { wordsAvailable: transcript !== null }), ...qualityCards(result.evidence)]);
   el.heard.hidden = transcript === null;
   el.heardText.textContent = transcript === "" ? "(no words)" : transcript || "";
   el.results.hidden = false;
