@@ -238,6 +238,43 @@ export function inflectionScoreOf({ variationSt, hnrDb, volumeMeanDb, volumeStdD
     return Math.max(0, Math.round(inflectionScore * 10) / 10);
 }
 
+/**
+ * THE CENTROID'S WINDOW (outside review, 2026-12-06; go-forward, cut over at VoiceAnalyticsService.CENTROID_HANN_SINCE).
+ * Each 1024-sample centroid window has its own mean removed and is then tapered by a Hann window before the FFT. Before
+ * the cutover the window was untapered (rectangular) with its mean left in, so the abrupt edges leaked energy across the
+ * spectrum. The taper is Praat's own "Hanning" window, as "Extract part" applies it, sample for sample:
+ * w[i] = 0.5 − 0.5·cos(2π(i + 1)/N), i = 0..N−1 (the periodic Hann, ending at 0), so Praat's centre of gravity on the
+ * same window, mean removed then Hanning-extracted, is a check of our arithmetic.
+ */
+const centroidHannCache = new Map();
+function centroidHann(n) {
+    let w = centroidHannCache.get(n);
+    if (!w) {
+        w = new Float64Array(n);
+        for (let i = 0; i < n; i++) w[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * (i + 1)) / n);
+        centroidHannCache.set(n, w);
+    }
+    return w;
+}
+
+/**
+ * The samples x[start, start + n) with their mean removed and the Hann taper applied: the window the spectral centroid
+ * reads. Pure; x is not changed.
+ * @param {Float32Array} x
+ * @param {number} start
+ * @param {number} n
+ * @returns {Float64Array} in double precision, as the FFT computes
+ */
+export function centroidWindowOf(x, start, n) {
+    const w = centroidHann(n);
+    let mean = 0;
+    for (let i = 0; i < n; i++) mean += x[start + i];
+    mean /= n;
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) out[i] = (x[start + i] - mean) * w[i];
+    return out;
+}
+
 export class MetricsCalculator {
     /**
      * Initializes the calculator with the project-wide sample rate from VoiceConstants.
@@ -1037,7 +1074,7 @@ export class MetricsCalculator {
         for (let i = 0; i < audioData.length - windowSize; i += windowSize / 2) {
             // voiced at its start, middle and end: a window straddling the edge of a voiced run reads what follows it
             if (covered && !(covered[i] && covered[i + (windowSize >> 1)] && covered[i + windowSize - 1])) continue;
-            const window = audioData.slice(i, i + windowSize);
+            const window = centroidWindowOf(audioData, i, windowSize);
             const spectrum = this.calculateSpectrum(window); // Reuse existing method
             const centroid = this.calculateSpectralCentroid(spectrum); // Reuse existing method
             

@@ -62,7 +62,7 @@ export const FLOORS = Object.freeze({
     // change read the old floors exactly (141, 458, 392), so the list is the one they were derived on. Inflection, which
     // reads HNR, was re-derived too and stays 110.
     'voiceQuality.harmonic_to_noise': { evidence: 'voicedFrames', min: 527, tolerance: '±2 dB' },   // split-half (9); was 141 under the tracker's r at its period
-    'voiceQuality.spectral_centroid': { evidence: 'centroidWindows', min: 65, tolerance: '±15 %' },   // pairs 11; raised by split-half (2144 vs 2572 Hz at 63) (10)
+    'voiceQuality.spectral_centroid': { evidence: 'centroidWindows', min: 65, tolerance: '±15 %' },   // Hann window (12-06): pairs 5; raised by split-half (2126 vs 2549 Hz at 63) (10); untapered it was pairs 11, the same 65
     'voiceQuality.jitter': { evidence: 'glottalPeriods', min: 196, tolerance: '±0.01 (1 point of jitter)' },   // pairs 62; raised by split-half (0.026 vs 0.037 at 183) (11); was 458
     'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: 225, tolerance: '±0.03 (3 points of shimmer)' },   // split-half (10), amplitudes at peakMarks (604 at the cc marks); was 392 (pairs 98, raised by split-half)
     'inflection': { evidence: 'voicedFrames', min: 110, tolerance: '±1 on 0-10' },   // split-half (17), on pitch.variation_st; also needs every input recorded (pitch.mean_hz: 625 frames)
@@ -176,6 +176,10 @@ export const POOLED_TOLERANCE = Object.freeze({
  * {1: 233, 1.5: 129, 2: 129, 3: 129} became the row below, shimmer {1: 1453, 1.5: 129, 2: 129, 3: 129} too (its
  * amplitudes at peakMarks; at the cc marks the row read {1: 296, 1.5: 111, 2: 111, 3: 111}). HNR under Praat's method
  * and inflection re-read their rows unchanged.
+ * The spectral centroid was re-derived 2026-12-06 when its windows took a Hann taper with the mean removed
+ * (CENTROID_HANN_SINCE; voice-pooled-floors.mjs --no-words --scales 1,1.5,2,3, same 96 pieces; the code before the
+ * change re-read {1: 83, 1.5: 23, 2: 23, 3: 23} exactly): 1x rose to 118 (Richard's first two pieces, 101 windows,
+ * read 1063 vs 896 Hz); 1.5x to 3x are unchanged, and every other metric's row re-read the same.
  */
 export const POOLED_FLOOR_CURVE = Object.freeze({
     'cadence.pause_duration_median': { evidence: 'spanSeconds', min: { 1: Infinity, 1.5: Infinity, 2: Infinity, 3: 57.35 }, tolerance: { 1: '±0.10 s', 1.5: '±0.15 s', 2: '±0.20 s', 3: '±0.30 s' } },
@@ -192,7 +196,7 @@ export const POOLED_FLOOR_CURVE = Object.freeze({
     'volume.p95_db': { evidence: 'volumeWindows', min: { 1: 294, 1.5: 222, 2: 222, 3: 49 }, tolerance: { 1: '±3 dB', 1.5: '±4.5 dB', 2: '±6 dB', 3: '±9 dB' } },
     'volume.p5_p95_range_db': { evidence: 'volumeWindows', min: { 1: 49, 1.5: 49, 2: 49, 3: 49 }, tolerance: { 1: '±4 dB', 1.5: '±6 dB', 2: '±8 dB', 3: '±12 dB' } },
     'voiceQuality.harmonic_to_noise': { evidence: 'voicedFrames', min: { 1: 1103, 1.5: 120, 2: 106, 3: 106 }, tolerance: { 1: '±2 dB', 1.5: '±3 dB', 2: '±4 dB', 3: '±6 dB' } },
-    'voiceQuality.spectral_centroid': { evidence: 'centroidWindows', min: { 1: 83, 1.5: 23, 2: 23, 3: 23 }, tolerance: { 1: '±15 %', 1.5: '±22.5 %', 2: '±30 %', 3: '±45 %' } },
+    'voiceQuality.spectral_centroid': { evidence: 'centroidWindows', min: { 1: 118, 1.5: 23, 2: 23, 3: 23 }, tolerance: { 1: '±15 %', 1.5: '±22.5 %', 2: '±30 %', 3: '±45 %' } },
     'voiceQuality.jitter': { evidence: 'glottalPeriods', min: { 1: 172, 1.5: 111, 2: 111, 3: 111 }, tolerance: { 1: '±0.01', 1.5: '±0.015', 2: '±0.02', 3: '±0.03' } },
     'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: { 1: 1270, 1.5: 111, 2: 111, 3: 111 }, tolerance: { 1: '±0.03', 1.5: '±0.045', 2: '±0.06', 3: '±0.09' } },
     // inflection's own floor; it is also recorded only when every input is (pitch.mean_hz is the long one)

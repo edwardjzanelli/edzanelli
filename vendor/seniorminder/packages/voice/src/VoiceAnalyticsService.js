@@ -64,6 +64,15 @@ export const SHIMMER_PRAAT_SINCE = '2026-12-05T00:00:00-08:00';
  */
 export const SPEECH_SPAN_NONZERO_FLOOR_SINCE = '2026-12-06T00:00:00-08:00';
 
+/**
+ * THE CENTROID-WINDOW CUTOVER (outside review, 2026-12-06): from local midnight 2026-12-06 in America/Los_Angeles, each
+ * 1024-sample spectral-centroid window has its mean removed and a Hann taper applied before the FFT
+ * (MetricsCalculator.centroidWindowOf); before it the window was untapered with its mean left in, a different number for
+ * the same voice. So the centroid's baseline averages only analyses on or after the later of this and the span
+ * cutover (today the same instant). Old rows stay as written; no schema change.
+ */
+export const CENTROID_HANN_SINCE = '2026-12-06T00:00:00-08:00';
+
 /** The later of two cutover instants (ISO strings with offsets). */
 const laterOf = (a, b) => (Date.parse(a) >= Date.parse(b) ? a : b);
 
@@ -530,7 +539,9 @@ export class VoiceAnalyticsService {
             voiceQuality: {
                 harmonic_to_noise: since(laterOf(SPAN, HNR_PRAAT_SINCE), a => a.voiceQuality?.harmonic_to_noise),
                 jitter: since(laterOf(SPAN, JITTER_PRAAT_SINCE), a => a.voiceQuality?.jitter),
-                shimmer: since(laterOf(SPAN, SHIMMER_PRAAT_SINCE), a => a.voiceQuality?.shimmer)
+                shimmer: since(laterOf(SPAN, SHIMMER_PRAAT_SINCE), a => a.voiceQuality?.shimmer),
+                // the centroid: the later of the span cutover and its Hann-window one
+                spectral_centroid: since(laterOf(SPAN, CENTROID_HANN_SINCE), a => a.voiceQuality?.spectral_centroid)
             },
             inflection: since(laterOf(SPAN, HNR_PRAAT_SINCE), a => a.inflection),
             sampleCount: qualityAnalyses.length,
