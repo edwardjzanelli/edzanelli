@@ -21,6 +21,8 @@ import {
   countdown,
   createFlow,
   fileName,
+  spanText,
+  wavFileName,
   localIso,
   resampleTo16k,
   SENTIMENT_MAX_CHARS,
@@ -323,6 +325,7 @@ test("download: measuredAt, source and the file name, and no text mode", () => {
   assert.deepEqual(file.source, { name: "SeniorMinder voice-health", commit: COMMIT });
   assert.deepEqual(Object.keys(file), ["measuredAt", "source", "metrics", "floored", "evidence", "sentiment"]);
   assert.equal(fileName(AT), "voice-metrics-2026-11-06-0905.json");
+  assert.equal(wavFileName(AT), "voice-recording-2026-11-06-0905.wav", "the recording is named beside its results");
   assert.equal(localIso(new Date(2026, 0, 2, 23, 59, 0)).slice(0, 19), "2026-01-02T23:59:00");
 });
 
@@ -527,4 +530,10 @@ test("sentiment: only four values inside the prompt's ranges are a score", () =>
 test("download: a sentiment that is not four usable values exports null, even if marked scored", () => {
   assert.equal(fileFor(measurement(), { sentiment: { state: "scored", scores: { ...SCORES, polarity_score: "0" }, truncated: false } }).sentiment, null);
   assert.equal(fileFor(measurement(), { sentiment: sentimentFromResponse(true, {}) }).sentiment, null);
+});
+
+test("span: the speech span in seconds of the recording, or a plain line when there is none", () => {
+  assert.match(spanText({ speechStart: 1.234, speechEnd: 9.5 }), /^I measured the speech from 1\.23 s to 9\.50 s of the recording\./);
+  assert.equal(spanText({ speechStart: null, speechEnd: null }), "No speech was found, so there is no span to select.");
+  assert.equal(spanText(undefined), "No speech was found, so there is no span to select.");
 });

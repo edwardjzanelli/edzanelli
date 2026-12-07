@@ -24,6 +24,8 @@ import {
   qualityCards,
   resultCards,
   resultsFile,
+  spanText,
+  wavFileName,
   sentimentCards,
   sentimentFromResponse,
   sentimentText,
@@ -54,6 +56,8 @@ const el = {
   heardText: document.getElementById("heard-text"),
   again: document.getElementById("again"),
   download: document.getElementById("download"),
+  downloadWav: document.getElementById("download-wav"),
+  span: document.getElementById("span"),
   consent: document.getElementById("sentiment-consent"),
   sentimentCards: document.getElementById("sentiment-cards"),
 };
@@ -176,14 +180,14 @@ async function stop() {
   const transcript = await words(pcm);
   flow.to("measuring");
   setStatus("Measuring…");
-  let result;
+  let result, wav;
   try {
-    result = await measure(pcm, transcript);
+    ({ result, wav } = await measure(pcm, transcript));
   } catch (err) {
     finish(`The measurement could not run in this browser (${err.message}).`);
     return;
   }
-  showResults(result, transcript, taken);
+  showResults(result, transcript, taken, wav);
 }
 
 function finish(message) {
@@ -254,7 +258,7 @@ function measure(pcm, transcript) {
     const worker = new Worker("js/voice-measure-worker.js", { type: "module" });
     worker.onmessage = ({ data }) => {
       worker.terminate();
-      if (data.ok) resolve(data.result); else reject(new Error(data.error));
+      if (data.ok) resolve({ result: data.result, wav: data.wav }); else reject(new Error(data.error));
     };
     worker.onerror = (e) => { worker.terminate(); reject(new Error(e.message || "the worker failed")); };
     worker.postMessage({ pcm, transcript }, [pcm.buffer]);
@@ -299,8 +303,10 @@ function renderCards(container, cards) {
   }
 }
 
-function showResults(result, transcript, taken) {
-  flow.show({ result, transcript, taken, sentiment: { state: "off" } });
+function showResults(result, transcript, taken, wav = null) {
+  flow.show({ result, transcript, taken, wav, sentiment: { state: "off" } });
+  el.span.textContent = spanText(result.metrics);
+  el.downloadWav.hidden = !wav;
   renderCards(el.cards, [...resultCards(result, { wordsAvailable: transcript !== null }), ...qualityCards(result.evidence)]);
   el.heard.hidden = transcript === null;
   el.heardText.textContent = transcript === "" ? "(no words)" : transcript || "";
@@ -350,19 +356,29 @@ async function updateSentiment() {
   if (flow.isCurrent(mine)) showSentiment(sentiment);   // never onto a newer result, or a new recording
 }
 
-/* Saves the results as a file from the browser itself: a Blob and a download link, nothing sent anywhere. */
-function saveResults() {
-  if (!flow.shown) return;
-  const { result, transcript, taken, sentiment } = flow.shown;
-  const file = resultsFile(result, { wordsAvailable: transcript !== null, commit: el.results.dataset.commit, ...taken, sentiment });
-  const url = URL.createObjectURL(new Blob([JSON.stringify(file, null, 2) + "\n"], { type: "application/json" }));
+/* Saves a file from the browser itself: a Blob and a download link, nothing sent anywhere. */
+function saveBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = fileName(taken.measuredAt);
+  a.download = name;
   document.body.append(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function saveResults() {
+  if (!flow.shown) return;
+  const { result, transcript, taken, sentiment } = flow.shown;
+  const file = resultsFile(result, { wordsAvailable: transcript !== null, commit: el.results.dataset.commit, ...taken, sentiment });
+  saveBlob(new Blob([JSON.stringify(file, null, 2) + "\n"], { type: "application/json" }), fileName(taken.measuredAt));
+}
+
+/* The exact samples measured, as the worker built them: 16 kHz mono 32-bit float WAV, to open in Praat. */
+function saveRecording() {
+  if (!flow.shown || !flow.shown.wav) return;
+  saveBlob(new Blob([flow.shown.wav], { type: "audio/wav" }), wavFileName(flow.shown.taken.measuredAt));
 }
 
 // Takes the dropped result off the page; flow.clear() or a Start press has already dropped it from the flow.
@@ -390,5 +406,6 @@ el.record.addEventListener("click", () => {
 });
 el.again.addEventListener("click", measureAgain);
 el.download.addEventListener("click", saveResults);
+el.downloadWav.addEventListener("click", saveRecording);
 el.consent.addEventListener("change", updateSentiment);
 syncStart();

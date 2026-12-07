@@ -19,7 +19,7 @@
 
     <div class="note limits privacy">
       <h2>Your voice stays with you</h2>
-      <p>Your voice is measured on your own device. The recording is never uploaded, stored or kept, and closing the page discards it.</p>
+      <p>Your voice is measured on your own device. The recording is never uploaded, stored or kept, and closing the page discards it. If you choose, you can save the exact recording I measured to your own device as a WAV file; that copy is made in your browser and stays with you.</p>
       <p>If you tick the box below, the words the page heard, and only the words, go to OpenAI to be scored for sentiment. I don’t store them; OpenAI handles them under its API data retention policy. Leave it unticked and nothing leaves your device.</p>
       <label class="sentiment-consent"><input type="checkbox" id="sentiment-consent"> Also score the sentiment of my words. This sends only the words the page heard (never the recording) to OpenAI. I don’t store them.</label>
     </div>
@@ -62,11 +62,13 @@
         <summary>The words Whisper heard</summary>
         <p id="heard-text"></p>
       </details>
+      <p class="note" id="span"></p>
       <div class="read-go voice-again">
         <button class="btn" id="download" type="button">Download your results</button>
+        <button class="btn" id="download-wav" type="button" hidden>Download the recording</button>
         <button class="btn" id="again" type="button">Measure again</button>
       </div>
-      <p class="note">The download is a JSON file your browser saves to your device; saving it uploads nothing.</p>
+      <p class="note">Your results are a JSON file, and the recording a WAV file of exactly the samples I measured (16,000 a second, mono, 32-bit float). Your browser makes both and saves them to your device; saving uploads nothing.</p>
     </section>
 
     <section class="voice-why">

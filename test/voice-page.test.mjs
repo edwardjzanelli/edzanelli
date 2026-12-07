@@ -5,11 +5,14 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { measuredWav } from "../vendor/seniorminder/packages/voice/src/MeasuredWav.js";
 
 const RATE = 16000;   // the fake AudioContext's rate, so the resampler passes the samples straight through
 
 const MEASUREMENT = {
   metrics: {
+    speechStart: 0.125, speechEnd: 0.875,
     cadence: { wpm: 152, pause_duration_avg: 0.33, speech_rate_variability_windowed: 0.21, speaking_time_ratio: 0.733 },
     pitch: { mean_hz: 120.4, variation_st: 1.6, p5_hz: 108.2, p95_hz: 131.9, p5_p95_range_hz: 23.7 },
     volume: { mean_db: -23.9, std_dev: 4.3, p5_db: -34.3, p95_db: -21.2, p5_p95_range_db: 13.1 },
@@ -55,6 +58,7 @@ async function page({ whisperText, answer }) {
   const els = new Map();
   const byId = (id) => { if (!els.has(id)) els.set(id, new FakeElement(id)); return els.get(id); };
   const posts = [];
+  const measured = [];   // the samples each measurement was handed
   let worklet = null;
 
   globalThis.document = { getElementById: byId, createElement: (tag) => new FakeElement(tag), body: new FakeElement("body") };
@@ -75,7 +79,8 @@ async function page({ whisperText, answer }) {
           if (msg.type === "load") this.onmessage({ data: { type: "loaded" } });
           else this.onmessage({ data: { type: "text", text: whisperText } });
         } else {
-          this.onmessage({ data: { ok: true, result: structuredClone(MEASUREMENT) } });
+          measured.push(msg.pcm);
+          this.onmessage({ data: { ok: true, result: structuredClone(MEASUREMENT), wav: measuredWav(msg.pcm) } });
         }
       }, 0);
     }
@@ -101,6 +106,15 @@ async function page({ whisperText, answer }) {
   return {
     el,
     posts,
+    measured,
+    // The recording Download the recording would save: its bytes and type, read back.
+    downloadWav() {
+      let saved = null;
+      const realBlob = globalThis.Blob;
+      globalThis.Blob = class { constructor([b], opts) { saved = { bytes: b, type: opts.type }; } };
+      try { el("download-wav").click(); } finally { globalThis.Blob = realBlob; }
+      return saved;
+    },
     // Start, one second of speech, Stop, and wait for the cards.
     async record() {
       el("record").click();
@@ -236,4 +250,21 @@ test("the loudness cards render as two groups, each heading followed once by its
   assert.ok(q > at("Loudness variation") && kids[q + 1].className === "metric-group-note" && kids[q + 1].textContent.startsWith("I record your microphone as raw samples"));
   assert.deepEqual(kids[q + 2].children.map((c) => c.children[0].textContent), ["Clipping", "Speech above the room"]);
   assert.equal(notes.length, 3, "no other group has a line");
+});
+
+// ---------- the measured recording ----------
+
+test("recording: the WAV download is exactly the samples measured, made in the page, and the span is shown", async () => {
+  const p = await page({ whisperText: HEARD, answer: () => { throw new Error("no request expected"); } });
+  assert.match(readFileSync(new URL("../src/pages/voice.html", import.meta.url), "utf8"), /id="download-wav" type="button" hidden>/, "no recording button before a measurement");
+  await p.record();
+  assert.equal(p.measured.length, 1);
+  assert.equal(p.el("download-wav").hidden, false);
+  const saved = p.downloadWav();
+  assert.equal(saved.type, "audio/wav");
+  const want = measuredWav(p.measured[0]);
+  assert.equal(saved.bytes.length, want.length);
+  assert.ok(saved.bytes.every((x, i) => x === want[i]), "byte for byte the measured samples");
+  assert.equal(p.posts.length, 0, "saving the recording sends nothing");
+  assert.match(p.el("span").textContent, /from 0\.13 s to 0\.88 s of the recording/);
 });

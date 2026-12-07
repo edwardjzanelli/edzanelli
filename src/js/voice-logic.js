@@ -351,6 +351,18 @@ export function localIso(date) {
     + `${sign}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
 }
 
+/* voice-recording-YYYY-MM-DD-HHMM.wav, in local time: the measured samples, beside the results file of the same name. */
+export const wavFileName = (date) =>
+  `voice-recording-${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}.wav`;
+
+/* Where the speech span ran in the recording, from measureVoice's own speechStart and speechEnd (seconds from the
+   start of the measured samples, which are the downloaded WAV's): the span every reading is measured over. */
+export function spanText(metrics) {
+  const a = metrics?.speechStart, b = metrics?.speechEnd;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return "No speech was found, so there is no span to select.";
+  return `I measured the speech from ${a.toFixed(2)} s to ${b.toFixed(2)} s of the recording. To check a reading in Praat, download the recording, open it, and select exactly that span.`;
+}
+
 /* voice-metrics-YYYY-MM-DD-HHMM.json, in local time. */
 export const fileName = (date) =>
   `voice-metrics-${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(date.getHours())}${pad(date.getMinutes())}.json`;
