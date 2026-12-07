@@ -16,6 +16,9 @@ const MODULE_NAME = 'SentimentAnalyzer';
 // Minimum word count before sentiment analysis is meaningful
 const MIN_WORD_COUNT = 4;
 
+// The sampling temperature every sentiment request asks for; voice.html's Lambda mirrors it (sentiment-request.json).
+export const SENTIMENT_TEMPERATURE = 0;
+
 // The five labels the prompt offers. Anything else is not an answer to the question asked.
 export const SENTIMENT_EMOTIONS = ['joy', 'sadness', 'anger', 'fear', 'neutral'];
 
@@ -88,7 +91,9 @@ export class SentimentAnalyzer {
                 '"dominant_emotion": <"joy"|"sadness"|"anger"|"fear"|"neutral">}\n\n' +
                 `Statement: "${transcript.trim()}"`;
 
-            const raw = await this.llmService.generateCompletion(prompt, { maxTokens: 100 });
+            // temperature 0 (Ed, 2026-12-06): the same transcript should score the same way each time. The model
+            // still varies a little between runs at 0; the request no longer adds sampling noise of its own.
+            const raw = await this.llmService.generateCompletion(prompt, { maxTokens: 100, temperature: SENTIMENT_TEMPERATURE });
             const parsed = JSON.parse(raw.replace(/```json|```/g, '').trim());
 
             const problem = sentimentAnswerProblem(parsed);

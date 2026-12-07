@@ -103,10 +103,10 @@ async function moderate(script) {
 /* Sentiment for the Voice page: SeniorMinder's own scoring, so the page's numbers mean what SeniorMinder stores.
    Nothing here is retyped from SeniorMinder. scripts/sync-seniorminder-voice.mjs writes sentiment-prompt.txt (the
    prompt SeniorMinder's SentimentAnalyzer sends, with {{transcript}} where it puts the trimmed transcript) and
-   sentiment-request.json (the model, max_tokens and the fewest words it scores), both read out of the vendored
-   SentimentAnalyzer at the commit in vendor/seniorminder/VENDORED.json. The request has the shape SeniorMinder's
-   OpenAIProvider.generateCompletion sends: model, max_tokens and the prompt as the one user message, with no
-   temperature and no system message. The parse is the analyzer's own line: strip ```json fences, trim, JSON.parse.
+   sentiment-request.json (the model, max_tokens, temperature and the fewest words it scores), both read out of the
+   vendored SentimentAnalyzer at the commit in vendor/seniorminder/VENDORED.json. The request has the shape
+   SeniorMinder's OpenAIProvider.generateCompletion sends: model, max_tokens, the analyzer's temperature (0) and the
+   prompt as the one user message, with no system message. The parse is the analyzer's own line: strip ```json fences, trim, JSON.parse.
 
    The transcript is never logged: a log line carries its length and the outcome, nothing else. Nothing is stored. */
 const SENTIMENT_PROMPT = readFileSync(new URL("./sentiment-prompt.txt", import.meta.url), "utf8");
@@ -155,6 +155,7 @@ async function scoreSentiment(transcript) {
       body: JSON.stringify({
         model: SENTIMENT_REQUEST.model,
         max_tokens: SENTIMENT_REQUEST.max_tokens,
+        ...(Number.isFinite(SENTIMENT_REQUEST.temperature) ? { temperature: SENTIMENT_REQUEST.temperature } : {}),
         messages: [{ role: "user", content: sentimentPrompt(transcript) }],
       }),
       signal: AbortSignal.timeout(SENTIMENT_TIMEOUT_MS),

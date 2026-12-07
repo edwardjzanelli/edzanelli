@@ -81,7 +81,9 @@ test("the prompt sent is the vendored analyzer's prompt, byte for byte, with its
     assert.equal(Buffer.compare(Buffer.from(calls[0].body.messages[0].content), Buffer.from(asked[0].prompt)), 0, "byte for byte");
     assert.equal(calls[0].body.max_tokens, asked[0].options.maxTokens);
     assert.equal(calls[0].body.model, "gpt-4o-mini");
-    assert.deepEqual(Object.keys(calls[0].body).sort(), ["max_tokens", "messages", "model"], "no temperature, as OpenAIProvider sends none");
+    assert.equal(calls[0].body.temperature, asked[0].options.temperature, "the analyzer's temperature");
+    assert.equal(calls[0].body.temperature, 0, "temperature 0, as SeniorMinder asks for");
+    assert.deepEqual(Object.keys(calls[0].body).sort(), ["max_tokens", "messages", "model", "temperature"], "nothing the analyzer does not ask for");
   }
 });
 

@@ -1,5 +1,5 @@
 // packages/voice/test/test-voice-browser-parity.js
-// @what     builds the browser bundle (scripts/build-voice-browser.mjs) and feeds the same PCM through it and through measurePcm + applyReliabilityFloors
+// @what     builds the browser bundle (scripts/build-voice-browser.mjs) and feeds the same PCM through it and through measurePcm + withholdAndFloor
 // @expects  every metric, every floored entry and every evidence count from measureVoice is identical to the source's, and the bundle has no Node reference
 //
 //
@@ -26,8 +26,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { decodeWav } from '@seniorminder/common/WavDecoder';
-import { VoiceAnalyticsService } from '../src/VoiceAnalyticsService.js';
-import { applyReliabilityFloors, METRIC_PATHS } from '../src/ReliabilityFloors.js';
+import { VoiceAnalyticsService, withholdAndFloor } from '../src/VoiceAnalyticsService.js';
+import { METRIC_PATHS } from '../src/ReliabilityFloors.js';
 import { measurePooled } from '../src/Pooling.js';
 import { buildVoiceBrowser, forbiddenIn } from '../../../scripts/build-voice-browser.mjs';
 
@@ -58,10 +58,10 @@ function differences(a, b, at = '', out = { diffs: [], leaves: 0 }) {
     return out;
 }
 
-/** The source's measure-and-floor stage, as analyzeAudio runs it. */
+/** The source's measure-and-floor stage, as analyzeAudio runs it: clipped or noisy voice quality withheld, then the floors. */
 function sourceStage(pcm, transcript) {
     const transcripts = typeof transcript === 'string' ? [{ text: transcript, source: 'whisper' }] : [];
-    const { result, floored } = applyReliabilityFloors(vas.measurePcm(pcm, { transcripts }));
+    const { result, floored } = withholdAndFloor(vas.measurePcm(pcm, { transcripts }));
     return { metrics: result, floored, evidence: result.evidence };
 }
 

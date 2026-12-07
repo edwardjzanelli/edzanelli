@@ -1,7 +1,7 @@
 {
   "source": "SeniorMinder",
-  "commit": "14ba09b2d687d165e34b20bdcb0b22bb16fc1568",
-  "date": "2026-12-06T06:31:52.496Z",
+  "commit": "4e938209101d15f61be8896a11b9d0c4468c3f9f",
+  "date": "2026-12-07T02:08:20.851Z",
   "syncedBy": "scripts/sync-seniorminder-voice.mjs",
   "note": "Generated. Do not edit anything under vendor/seniorminder by hand; run the sync script again.",
   "benchNeeds": [
@@ -75,7 +75,7 @@
     },
     {
       "path": "packages/voice/src/AudioProcessor.js",
-      "sha256": "3387a0ac9d268736523a8e8b38b2f03ed155f8cd36d9069fa75458c472f5ce2e"
+      "sha256": "f6b60a018fd708c8702ee7513ef7f07ac6c2888cc5e0943e4af2ff3c29c4e80d"
     },
     {
       "path": "packages/voice/src/EnhancedProcessingService.js",
@@ -99,7 +99,11 @@
     },
     {
       "path": "packages/voice/src/SentimentAnalyzer.js",
-      "sha256": "d5d1486a4b616dae36b029300d938551b2c067a9b853c08cee1838a5b7871b59"
+      "sha256": "229456815403c61c61e9119134bb42dc8a2daf85362de33fef5a826eb9f34d55"
+    },
+    {
+      "path": "packages/voice/src/SignalQuality.js",
+      "sha256": "0f01c694a0e1c4519c06beda4e66536be68c146fe3401705159e35cf3cb51926"
     },
     {
       "path": "packages/voice/src/SpeechTranscriber.js",
@@ -107,7 +111,7 @@
     },
     {
       "path": "packages/voice/src/VoiceAnalyticsService.js",
-      "sha256": "9e958ba7eaaef0e27da783e5683c9f421ba0302344c950d3f386ca4576de45fd"
+      "sha256": "66759fa7bb993bcebf1b2c680bb438ebfd0530475378fdc2ee1d7a209d5bffe0"
     },
     {
       "path": "packages/voice/src/WordCount.js",
@@ -123,7 +127,7 @@
     },
     {
       "path": "packages/voice/test/test-voice-browser-parity.js",
-      "sha256": "8d707798f87ce7cbe80e56f0648a171e49265469f8ad7bbdbb5a72c07491ae4a"
+      "sha256": "8e3a178618b656cb4d27c76caaf608b549019b0fb07b2e64b1307e0143080a7a"
     },
     {
       "path": "scripts/build-voice-browser.mjs",
@@ -131,7 +135,7 @@
     },
     {
       "path": "scripts/voice-browser/entry.js",
-      "sha256": "b8e0f9445f2e1af93e7b01b8b03676c948258f59e69c31aeed2a6f0845eb0e9a"
+      "sha256": "e0ccaa3e0212728ac22913e2ba613a7d94176adcdf75da1c7aadb70c66c31f4d"
     },
     {
       "path": "scripts/voice-browser/package-lock.json",

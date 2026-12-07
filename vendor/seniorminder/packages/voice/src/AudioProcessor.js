@@ -76,10 +76,29 @@ export function syllableOnsets(audioData, sampleRate = AUDIO.SAMPLE_RATE, { loud
 }
 
 /**
+ * THE ROOM'S NOISE FLOOR: the 10th-percentile (NOISE_FLOOR_PERCENTILE) mean power of the NON-ZERO 10 ms windows.
+ * Non-zero only (Ed, 2026-12-06): the speakerphone's firmware gates silence to bit-exact zeros, and a clip with more than
+ * a tenth of its windows at digital zero read a noise floor of 0, which made the "6 times the room" rule pass every
+ * window and left the span to the 26 dB clip gate alone. A window that is all zeros is the gate, not the room. 0 when
+ * no window has power. Pure.
+ * @param {number[]} powers - each 10 ms window's mean power.
+ */
+export function noiseFloorOf(powers) {
+    const nonZero = powers.filter((p) => p > 0).sort((a, b) => a - b);
+    return nonZero[Math.floor(nonZero.length * THRESHOLDS.NOISE_FLOOR_PERCENTILE)] || 0;
+}
+
+/**
  * The speech span: from the start of the first to the end of the last MIN_RUN_MS run of continuous speech windows
  * (10 ms). A window is speech when its mean power clears BOTH
- *   - the room: the clip's 10th-percentile window × (1 + SPEECH_THRESHOLD_FACTOR) — relative to the clip's own quiet,
- *     which is what keeps a steady television or fan out of the span; and
+ *   - the room: the noise floor (noiseFloorOf: the 10th-percentile NON-ZERO window) × (1 + SPEECH_THRESHOLD_FACTOR)
+ *     — relative to the clip's own quiet, which is what keeps a steady television or fan out of the span. A ROOM IS
+ *     MEASURED only when that floor lies under the clip's line below (more than DEPTH_DB.SPEECH under the loudest
+ *     window): when the gate passed nothing but sound near speech level, the quietest tenth of the non-zero windows is
+ *     the speech itself, and 6 times it would refuse the speech (2026-12-06: a word on bit-exact zeros had no span).
+ *     Then the floor is the 10th-percentile window over ALL windows, zeros included, exactly the rule before the
+ *     change: a gated clip gets 0 (the clip's line alone decides) and a clip with no zeros is untouched. So the change
+ *     reaches only clips that hold both zeros and a measurable room (79 of the 3,911 comparison clips, all shorter); and
  *   - the clip: within DEPTH_DB.SPEECH of its loudest window (LevelGate) — the pause detector's own line between
  *     sound and pause. This replaced the absolute MIN_SPEECH_ENERGY_THRESHOLD (0.015 summed, about −40 dBFS), under
  *     which a quiet clip had no span at all. Both are relative, so the span does not move with the mic's gain.
@@ -93,9 +112,10 @@ export function speechSpanOf(audioData, sampleRate = AUDIO.SAMPLE_RATE) {
     for (let i = 0; i < audioData.length; i += windowSize) powers.push(meanPower(audioData, i, Math.min(i + windowSize, audioData.length)));
 
     const gate = levelGate(powers, DEPTH_DB.SPEECH);
-    const sorted = [...powers].sort((a, b) => a - b);
-    const noiseFloor = sorted[Math.floor(sorted.length * THRESHOLDS.NOISE_FLOOR_PERCENTILE)] || 0; // Default to 0 if array is empty
-    const threshold = Math.max(noiseFloor * (1 + THRESHOLDS.SPEECH_THRESHOLD_FACTOR), gate.floor);
+    const noiseFloor = noiseFloorOf(powers);
+    // a non-zero floor at speech level is no room (see above): the all-window floor, the rule before 2026-12-06
+    const room = noiseFloor < gate.floor ? noiseFloor : ([...powers].sort((a, b) => a - b)[Math.floor(powers.length * THRESHOLDS.NOISE_FLOOR_PERCENTILE)] || 0);
+    const threshold = Math.max(room * (1 + THRESHOLDS.SPEECH_THRESHOLD_FACTOR), gate.floor);
 
     // An edge is MIN_RUN_MS of continuous sound: the span opens at the first window that begins such a run and closes
     // at the last window that ends one, so an isolated click cannot open or close it (Ed's ruling, 2026-11-06).

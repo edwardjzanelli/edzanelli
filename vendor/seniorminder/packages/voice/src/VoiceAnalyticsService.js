@@ -6,14 +6,29 @@
 
 import { AppLogger } from '@seniorminder/logger';
 
-import { AudioProcessor, speechSpanOf } from './AudioProcessor.js';
+import { AudioProcessor, speechSpanOf, noiseFloorOf } from './AudioProcessor.js';
 import { EnhancedProcessingService } from './EnhancedProcessingService.js';
-import { MetricsCalculator } from './MetricsCalculator.js';
+import { MetricsCalculator, activeSpeechLevel } from './MetricsCalculator.js';
 import { answerUnits } from './Pooling.js';
 import { applyReliabilityFloors } from './ReliabilityFloors.js';
+import { applySignalQuality, clippedFraction, signalQualityOf, snrOf, withholdUnits } from './SignalQuality.js';
 import { SpeechTranscriber } from './SpeechTranscriber.js';
 import { VoiceConstants } from './utils/Constants.js';
 import { wordCountOf, wordsIn } from './WordCount.js';
+
+/**
+ * WHAT IS RECORDED OF ONE MEASUREMENT: measurePcm's raw result, its clipped or noisy voice-quality metrics withheld
+ * (SignalQuality.applySignalQuality), then the reliability floors (which also withhold inflection when HNR is gone).
+ * analyzeAudio and the browser bundle (scripts/voice-browser/entry.js) both call this, so the two record the same.
+ * @param {object} raw - measurePcm's result
+ * @returns {{result: object, floored: object[], withheld: object[], underFloors: object[]}} `floored` is both lists,
+ *   the signal-quality entries (with `reason` 'clipped' or 'noisy') first.
+ */
+export function withholdAndFloor(raw) {
+    const sq = applySignalQuality(raw);
+    const { result, floored: underFloors } = applyReliabilityFloors(sq.result);
+    return { result, floored: [...sq.withheld, ...underFloors], withheld: sq.withheld, underFloors };
+}
 
 const MODULE_NAME = 'VoiceAnalyticsService';
 
@@ -39,6 +54,18 @@ const WPM_ACTIVE_DIVISOR_SINCE_MS = Date.parse(WPM_ACTIVE_DIVISOR_SINCE);
 export const HNR_PRAAT_SINCE = '2026-12-05T00:00:00-08:00';
 export const JITTER_PRAAT_SINCE = '2026-12-05T00:00:00-08:00';
 export const SHIMMER_PRAAT_SINCE = '2026-12-05T00:00:00-08:00';
+
+/**
+ * THE SPEECH-SPAN CUTOVER (Ed, 2026-12-06): from local midnight 2026-12-06 in America/Los_Angeles, the speech span's
+ * room noise floor is the 10th-percentile NON-ZERO 10 ms window (AudioProcessor.noiseFloorOf); before it, the
+ * speakerphone's digital-silence zeros could make it 0. The span is what every metric is measured over, and on the
+ * 3,911-clip comparison set it moved on 79 clips (all shorter, a median 10 ms at each edge), so every metric's
+ * baseline averages only analyses on or after this instant (or its own later cutover). Old rows stay as written.
+ */
+export const SPEECH_SPAN_NONZERO_FLOOR_SINCE = '2026-12-06T00:00:00-08:00';
+
+/** The later of two cutover instants (ISO strings with offsets). */
+const laterOf = (a, b) => (Date.parse(a) >= Date.parse(b) ? a : b);
 
 /**
  * Voice analysis result structure
@@ -197,7 +224,9 @@ export class VoiceAnalyticsService {
             // Step 3: every reading and its evidence; then the reliability floors, each metric on its own evidence
             // units (daily pooling, Pooling.js) only when the caller asks: nothing stores them (VoiceMetricsRecorder strips them)
             const raw = this.measurePcm(audioData, { transcripts, units: options.units === true, wordTimings: options.wordTimings ?? null });
-            const { result, floored } = applyReliabilityFloors(raw);
+            // clipped or noisy first (SignalQuality.js): its voice-quality metrics withheld, each with its reason; then
+            // the floors, which also withhold inflection when HNR is gone (inflection needs every input)
+            const { result, floored, withheld, underFloors } = withholdAndFloor(raw);
 
             const processingTime = Date.now() - startTime;
             Object.assign(result, {
@@ -216,7 +245,9 @@ export class VoiceAnalyticsService {
 
             await AppLogger.info(MODULE_NAME, METHOD_NAME,
                 `Analysis complete in ${processingTime}ms - WPM: ${result.cadence?.wpm ?? 'N/A'}`
-                + (floored.length ? `; under their floors (not recorded): ${floored.map((x) => x.metric).join(', ')}` : ''));
+                + `; clipped ${(100 * (raw.evidence.clippedFraction ?? 0)).toFixed(3)} %, SNR ${raw.evidence.snrDb == null ? 'n/a' : raw.evidence.snrDb.toFixed(1) + ' dB'}`
+                + (withheld.length ? `; not recorded (${withheld[0].reason}): ${withheld.map((x) => x.metric).join(', ')}` : '')
+                + (underFloors.length ? `; under their floors (not recorded): ${underFloors.map((x) => x.metric).join(', ')}` : ''));
 
             return result;
 
@@ -278,6 +309,7 @@ export class VoiceAnalyticsService {
             inflection = null;
         }
 
+        const snr = snrOf(audioData, sr, activeSpeechLevel, noiseFloorOf);
         const out = {
             // Timing (null when no span was found: nothing is computed to fill a row)
             speechStart: span.found ? span.speechStart : null,
@@ -306,6 +338,10 @@ export class VoiceAnalyticsService {
                 glottalPeriods: voiceQualityMetrics.glottal_periods ?? 0,
                 volumeWindows: volumeMetrics.sample_count ?? 0,
                 centroidWindows: voiceQualityMetrics.centroid_windows ?? 0,
+                // the recording's own quality (SignalQuality.js): the clipped share of the speech span's samples, and
+                // the SNR of the whole recording (active speech level minus the non-zero noise floor; null: unknown)
+                clippedFraction: Number(clippedFraction(speech).toFixed(6)),
+                snrDb: snr.snrDb == null ? null : Number(snr.snrDb.toFixed(1)),
             },
 
             // Data quality flags
@@ -315,7 +351,10 @@ export class VoiceAnalyticsService {
         };
         // THE ANSWER'S UNITS (daily pooling): the frames, windows, periods and pauses the readings above were computed
         // from, made inside this answer only (Pooling.js). Read through the same helpers, on the same buffers.
-        if (units) out.units = answerUnits(this.metricsCalculator, audioData, span, speech, { words: words ? words.words : null, wordTimings });
+        // A clipped or noisy answer pools no voice-quality units (SignalQuality.withholdUnits): the nightly pool calls
+        // this directly, so the rule is applied here, not in analyzeAudio.
+        if (units) out.units = withholdUnits(answerUnits(this.metricsCalculator, audioData, span, speech, { words: words ? words.words : null, wordTimings }),
+            signalQualityOf(out.evidence));
         return out;
     }
     
@@ -466,32 +505,34 @@ export class VoiceAnalyticsService {
             const values = qualityAnalyses.filter(a => Date.parse(a.analyzedAt) >= ms).map(read).filter(v => Number.isFinite(v));
             return values.length > 0 ? this.average(values) : null;
         };
-        const wpmBaseline = since(WPM_ACTIVE_DIVISOR_SINCE, a => a.cadence?.wpm);
+        // Every metric is measured over the speech span, so each averages only analyses on or after the later of the
+        // span cutover and its own (SPEECH_SPAN_NONZERO_FLOOR_SINCE; wpm, HNR, jitter, shimmer had earlier ones).
+        const SPAN = SPEECH_SPAN_NONZERO_FLOOR_SINCE;
+        const wpmBaseline = since(laterOf(SPAN, WPM_ACTIVE_DIVISOR_SINCE), a => a.cadence?.wpm);
 
-        // Average each other metric across all quality analyses
         const baseline = {
             cadence: {
                 wpm: wpmBaseline,
-                pause_duration_avg: this.average(qualityAnalyses.map(a => a.cadence?.pause_duration_avg)),
-                speaking_time_ratio: this.average(qualityAnalyses.map(a => a.cadence?.speaking_time_ratio))
+                pause_duration_avg: since(SPAN, a => a.cadence?.pause_duration_avg),
+                speaking_time_ratio: since(SPAN, a => a.cadence?.speaking_time_ratio)
             },
             pitch: {
-                mean_hz: this.average(qualityAnalyses.map(a => a.pitch?.mean_hz)),
-                variation_st: this.average(qualityAnalyses.map(a => a.pitch?.variation_st)),
-                p5_hz: this.average(qualityAnalyses.map(a => a.pitch?.p5_hz)),
-                p95_hz: this.average(qualityAnalyses.map(a => a.pitch?.p95_hz))
+                mean_hz: since(SPAN, a => a.pitch?.mean_hz),
+                variation_st: since(SPAN, a => a.pitch?.variation_st),
+                p5_hz: since(SPAN, a => a.pitch?.p5_hz),
+                p95_hz: since(SPAN, a => a.pitch?.p95_hz)
             },
             volume: {
-                mean_db: this.average(qualityAnalyses.map(a => a.volume?.mean_db)),
-                std_dev: this.average(qualityAnalyses.map(a => a.volume?.std_dev))
+                mean_db: since(SPAN, a => a.volume?.mean_db),
+                std_dev: since(SPAN, a => a.volume?.std_dev)
             },
-            // HNR, jitter, shimmer and inflection (computed from HNR): only analyses on or after their Praat cutover
+            // HNR, jitter, shimmer and inflection (computed from HNR): the later of the span cutover and their Praat one
             voiceQuality: {
-                harmonic_to_noise: since(HNR_PRAAT_SINCE, a => a.voiceQuality?.harmonic_to_noise),
-                jitter: since(JITTER_PRAAT_SINCE, a => a.voiceQuality?.jitter),
-                shimmer: since(SHIMMER_PRAAT_SINCE, a => a.voiceQuality?.shimmer)
+                harmonic_to_noise: since(laterOf(SPAN, HNR_PRAAT_SINCE), a => a.voiceQuality?.harmonic_to_noise),
+                jitter: since(laterOf(SPAN, JITTER_PRAAT_SINCE), a => a.voiceQuality?.jitter),
+                shimmer: since(laterOf(SPAN, SHIMMER_PRAAT_SINCE), a => a.voiceQuality?.shimmer)
             },
-            inflection: since(HNR_PRAAT_SINCE, a => a.inflection),
+            inflection: since(laterOf(SPAN, HNR_PRAAT_SINCE), a => a.inflection),
             sampleCount: qualityAnalyses.length,
             totalProvided: analyses.length,
             establishedAt: new Date().toISOString()
