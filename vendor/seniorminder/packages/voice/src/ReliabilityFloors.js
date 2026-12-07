@@ -183,13 +183,22 @@ export const POOLED_TOLERANCE = Object.freeze({
  * The rate spread over word groups was re-derived 2026-12-06 when it moved within each answer
  * (RATE_SPREAD_WITHIN_ANSWER_SINCE; voice-pooled-floors.mjs --measure --scales 1,1.5,2,3, the same 96 pieces with tiny.en
  * word timestamps; the code before the change re-read {1: 46, 1.5: 46, 2: 18, 3: 9} against the {1: 46, 1.5: 29, 2: 17,
- * 3: 9} in force, word timings and spans having moved since 2026-11-08): the row below; every other row re-read the same.
+ * 3: 9} in force): the row below. The 2026-11-08 row is reproduced exactly by the 2026-12-05 code (7291d753); the
+ * span cutover (b5851b2f, SPEECH_SPAN_NONZERO_FLOOR_SINCE) moved one of the 96 pieces' pauses, and with them its word groups.
+ * HNR, jitter and shimmer re-derived 2026-12-06 on the current code: the rows in force had not been re-derived after the
+ * clipping and noise rule (4e938209, SignalQuality.withholdUnits), which withholds their units from 6 of the 96 pieces
+ * (5 LibriVox, 1 of Richard's). The script is deterministic and reproduces every earlier row on its own commit; the
+ * change is the input. With Richard's noisy piece withheld, his first six pieces' halves still disagree (shimmer 0.163
+ * vs 0.12, jitter 0.028 vs 0.015 at 621 periods; HNR at 1.5x), so the floors in force rose: HNR (1.5x) 120 to 802 voiced
+ * frames, jitter (1x) 172 to 641 periods, shimmer (1.5x) 111 to 485 periods. The 2026-12-06 centroid run reported every
+ * other row unchanged; that was wrong for these three. pitch.mean_hz 1.5x moved 1284 to 1287 with the span cutover
+ * (its 2x, in force, is unchanged).
  */
 export const POOLED_FLOOR_CURVE = Object.freeze({
     'cadence.pause_duration_median': { evidence: 'spanSeconds', min: { 1: Infinity, 1.5: Infinity, 2: Infinity, 3: 57.35 }, tolerance: { 1: '±0.10 s', 1.5: '±0.15 s', 2: '±0.20 s', 3: '±0.30 s' } },
     'cadence.speaking_time_ratio': { evidence: 'spanSeconds', min: { 1: 37.69, 1.5: 27.62, 2: 20.95, 3: 4.12 }, tolerance: { 1: '±0.10', 1.5: '±0.15', 2: '±0.20', 3: '±0.30' } },
     'cadence.speech_rate_spread_words': { evidence: 'wordGroups', min: { 1: 64, 1.5: 45, 2: 23, 3: 12 }, tolerance: { 1: '±0.10', 1.5: '±0.15', 2: '±0.20', 3: '±0.30' } },
-    'pitch.mean_hz': { evidence: 'voicedFrames', min: { 1: 2929, 1.5: 1284, 2: 428, 3: 120 }, tolerance: { 1: '±1 semitone', 1.5: '±1.5 semitones', 2: '±2 semitones', 3: '±3 semitones' } },
+    'pitch.mean_hz': { evidence: 'voicedFrames', min: { 1: 2929, 1.5: 1287, 2: 428, 3: 120 }, tolerance: { 1: '±1 semitone', 1.5: '±1.5 semitones', 2: '±2 semitones', 3: '±3 semitones' } },
     'pitch.variation_st': { evidence: 'voicedFrames', min: { 1: 1103, 1.5: 106, 2: 106, 3: 106 }, tolerance: { 1: '±35 %', 1.5: '±52.5 %', 2: '±70 %', 3: '±105 %' } },
     'pitch.p5_hz': { evidence: 'voicedFrames', min: { 1: 2929, 1.5: 1103, 2: 802, 3: 802 }, tolerance: { 1: '±2 semitones', 1.5: '±3 semitones', 2: '±4 semitones', 3: '±6 semitones' } },
     'pitch.p95_hz': { evidence: 'voicedFrames', min: { 1: 696, 1.5: 428, 2: 106, 3: 106 }, tolerance: { 1: '±2 semitones', 1.5: '±3 semitones', 2: '±4 semitones', 3: '±6 semitones' } },
@@ -199,10 +208,10 @@ export const POOLED_FLOOR_CURVE = Object.freeze({
     'volume.p5_db': { evidence: 'volumeWindows', min: { 1: 108, 1.5: 49, 2: 49, 3: 49 }, tolerance: { 1: '±4 dB', 1.5: '±6 dB', 2: '±8 dB', 3: '±12 dB' } },
     'volume.p95_db': { evidence: 'volumeWindows', min: { 1: 294, 1.5: 222, 2: 222, 3: 49 }, tolerance: { 1: '±3 dB', 1.5: '±4.5 dB', 2: '±6 dB', 3: '±9 dB' } },
     'volume.p5_p95_range_db': { evidence: 'volumeWindows', min: { 1: 49, 1.5: 49, 2: 49, 3: 49 }, tolerance: { 1: '±4 dB', 1.5: '±6 dB', 2: '±8 dB', 3: '±12 dB' } },
-    'voiceQuality.harmonic_to_noise': { evidence: 'voicedFrames', min: { 1: 1103, 1.5: 120, 2: 106, 3: 106 }, tolerance: { 1: '±2 dB', 1.5: '±3 dB', 2: '±4 dB', 3: '±6 dB' } },
+    'voiceQuality.harmonic_to_noise': { evidence: 'voicedFrames', min: { 1: 1103, 1.5: 802, 2: 802, 3: 106 }, tolerance: { 1: '±2 dB', 1.5: '±3 dB', 2: '±4 dB', 3: '±6 dB' } },
     'voiceQuality.spectral_centroid': { evidence: 'centroidWindows', min: { 1: 118, 1.5: 23, 2: 23, 3: 23 }, tolerance: { 1: '±15 %', 1.5: '±22.5 %', 2: '±30 %', 3: '±45 %' } },
-    'voiceQuality.jitter': { evidence: 'glottalPeriods', min: { 1: 172, 1.5: 111, 2: 111, 3: 111 }, tolerance: { 1: '±0.01', 1.5: '±0.015', 2: '±0.02', 3: '±0.03' } },
-    'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: { 1: 1270, 1.5: 111, 2: 111, 3: 111 }, tolerance: { 1: '±0.03', 1.5: '±0.045', 2: '±0.06', 3: '±0.09' } },
+    'voiceQuality.jitter': { evidence: 'glottalPeriods', min: { 1: 641, 1.5: 111, 2: 111, 3: 111 }, tolerance: { 1: '±0.01', 1.5: '±0.015', 2: '±0.02', 3: '±0.03' } },
+    'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: { 1: 641, 1.5: 485, 2: 485, 3: 111 }, tolerance: { 1: '±0.03', 1.5: '±0.045', 2: '±0.06', 3: '±0.09' } },
     // inflection's own floor; it is also recorded only when every input is (pitch.mean_hz is the long one)
     'inflection': { evidence: 'voicedFrames', min: { 1: 106, 1.5: 106, 2: 106, 3: 106 }, tolerance: { 1: '±1 on 0-10', 1.5: '±1.5 on 0-10', 2: '±2 on 0-10', 3: '±3 on 0-10' } },
 });
