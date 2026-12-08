@@ -3,10 +3,22 @@ frontend:
   phases:
     preBuild:
       commands:
+        # The image this build runs on, for the log: the app sets no custom image, so it is Amplify's default.
+        - grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release; node --version
         - npm ci
+        # The deploy gate's browser (scripts/voice-live.mjs): Playwright's headless Chromium. On Amazon Linux 2023
+        # (Amplify's default build image) dnf first installs the shared libraries Chromium loads, each checked
+        # against the AL2023 core repository; Playwright's own --with-deps knows only Debian and Ubuntu. If the
+        # browser cannot be installed or cannot start, the gate below is red and nothing deploys.
+        - if command -v dnf >/dev/null 2>&1; then dnf install -y -q --setopt=install_weak_deps=False nss nspr atk at-spi2-atk at-spi2-core cups-libs dbus-libs glib2 expat libdrm libxkbcommon libX11 libxcb libXext libXcomposite libXdamage libXfixes libXrandr mesa-libgbm pango cairo alsa-lib; fi
+        - npx playwright install chromium --only-shell
     build:
       commands:
         - npm run build
+        # The deploy gate: the Voice page, recorded live in headless Chromium from the built website/, three ways
+        # (a real reading, an all-zero microphone, a track switched off mid-run). A red run fails this build, so
+        # Amplify publishes nothing and the live site stays as it was.
+        - npm run gate:voice
   artifacts:
     baseDirectory: website
     files:
