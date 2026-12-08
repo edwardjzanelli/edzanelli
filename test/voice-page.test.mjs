@@ -52,24 +52,42 @@ class FakeElement {
   }
 }
 
+/* The microphone's one audio track, as getUserMedia hands it over: live, unmuted and enabled until a test says
+   otherwise. fire() stands for the browser firing one of its events. */
+function fakeTrack() {
+  const listeners = {};
+  return {
+    readyState: "live", muted: false, enabled: true, stopped: false,
+    addEventListener(type, fn) { (listeners[type] ||= new Set()).add(fn); },
+    removeEventListener(type, fn) { listeners[type]?.delete(fn); },
+    fire(type) { for (const fn of listeners[type] || []) fn({ type }); },
+    listening: () => Object.values(listeners).reduce((n, s) => n + s.size, 0),
+    stop() { this.stopped = true; this.readyState = "ended"; },
+    getSettings: () => ({ deviceId: "mic-a" }),
+  };
+}
+
 /* A fresh fake browser and a fresh copy of voice.js. whisperText is what Whisper hears; answer(body) is the token
-   Lambda: it returns { status, json }, or throws to stand for the network failing. */
-async function page({ whisperText, answer }) {
+   Lambda: it returns { status, json }, or throws to stand for the network failing. measurement is what measureVoice
+   returns. */
+async function page({ whisperText, answer, measurement = MEASUREMENT }) {
   const els = new Map();
   const byId = (id) => { if (!els.has(id)) els.set(id, new FakeElement(id)); return els.get(id); };
   const posts = [];
   const measured = [];   // the samples each measurement was handed
   let worklet = null;
+  const track = fakeTrack();
 
   globalThis.document = { getElementById: byId, createElement: (tag) => new FakeElement(tag), body: new FakeElement("body") };
   globalThis.window = globalThis;
-  globalThis.navigator = { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } };
+  globalThis.navigator = { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } };
   globalThis.AudioWorkletNode = class { constructor() { this.port = {}; worklet = this; } connect(n) { return n; } };
   globalThis.AudioContext = class {
     constructor() { this.sampleRate = RATE; this.state = "running"; this.audioWorklet = { addModule: async () => {} }; this.destination = {}; }
     createMediaStreamSource() { return { connect: (n) => n }; }
     createGain() { return { gain: {}, connect: (n) => n }; }
-    close() {}
+    resume() { return Promise.resolve(); }
+    close() { return Promise.resolve(); }
   };
   globalThis.Worker = class {
     constructor(url) { this.url = String(url); }
@@ -80,7 +98,7 @@ async function page({ whisperText, answer }) {
           else this.onmessage({ data: { type: "text", text: whisperText } });
         } else {
           measured.push(msg.pcm);
-          this.onmessage({ data: { ok: true, result: structuredClone(MEASUREMENT), wav: measuredWav(msg.pcm) } });
+          this.onmessage({ data: { ok: true, result: structuredClone(measurement), wav: measuredWav(msg.pcm) } });
         }
       }, 0);
     }
@@ -107,6 +125,18 @@ async function page({ whisperText, answer }) {
     el,
     posts,
     measured,
+    track,
+    // Start, and wait until the microphone is open and the capture node is listening.
+    async start() {
+      el("record").click();
+      await settle(() => worklet && worklet.port.onmessage, "the microphone");
+    },
+    // One block from the capture node, as the worklet posts it.
+    send(block) { if (worklet.port.onmessage) worklet.port.onmessage({ data: block }); },
+    async stopAndWait() {
+      el("record").click();
+      await settle(() => !el("results").hidden && el("status").textContent.startsWith("Done"), "the results");
+    },
     // The recording Download the recording would save: its bytes and type, read back.
     downloadWav() {
       let saved = null;
@@ -267,4 +297,126 @@ test("recording: the WAV download is exactly the samples measured, made in the p
   assert.ok(saved.bytes.every((x, i) => x === want[i]), "byte for byte the measured samples");
   assert.equal(p.posts.length, 0, "saving the recording sends nothing");
   assert.match(p.el("span").textContent, /from 0\.13 s to 0\.88 s of the recording/);
+});
+
+// ---------- the dead-input guard ----------
+
+const BLOCK = 2048;   // the capture worklet's block
+const zeros = (n) => new Float32Array(n);
+
+/* The fixture for the live demo that failed: a microphone that delivers exact digital silence while the countdown
+   runs. Before the guard the page recorded it for the full two minutes and came back with every card saying no
+   speech was found; now the guard stops it within its bound, 3 s of capture, and says why. */
+test("all-zero capture: the guard stops the recording within 3 s of capture and says the microphone sends silence", async () => {
+  const p = await page({ whisperText: "", answer: () => { throw new Error("no request expected"); } });
+  await p.start();
+  const bound = 3 * RATE;
+  let sent = 0;
+  while (sent + BLOCK < bound) { p.send(zeros(BLOCK)); sent += BLOCK; }
+  assert.match(p.el("status").textContent, /^Recording/, `${sent} frames, under the bound: still recording`);
+  assert.equal(p.track.stopped, false);
+  p.send(zeros(BLOCK));
+  sent += BLOCK;
+  assert.match(p.el("status").textContent, /^Your microphone is sending me silence/, `tripped by ${sent} frames (${(sent / RATE).toFixed(3)} s)`);
+  assert.match(p.el("status").textContent, /Check that the right microphone is selected and that it isn't muted, then try again\./);
+  assert.ok(!p.el("status").textContent.includes("—"), "no em dash");
+  assert.equal(p.track.stopped, true, "the microphone is released");
+  assert.equal(p.track.listening(), 0, "no listener is left on the track");
+  assert.equal(p.el("record").textContent, "Start");
+  assert.equal(p.el("record").disabled, false, "Start is back on, to try again");
+  assert.equal(p.el("meter").hidden, true);
+  assert.equal(p.measured.length, 0, "nothing is measured");
+  assert.equal(p.el("cards").children.length, 0, "no cards");
+  assert.equal(p.el("countdown").textContent, "2:00");
+});
+
+test("a quiet but real voice is never stopped: one 16-bit step of signal in 3 s of capture, then a minute", async () => {
+  const p = await page({ whisperText: HEARD, answer: () => { throw new Error("no request expected"); } });
+  await p.start();
+  const first = zeros(BLOCK);
+  first[BLOCK - 1] = 1 / 32768;
+  p.send(first);
+  for (let sent = BLOCK; sent < 60 * RATE; sent += BLOCK) p.send(zeros(BLOCK));
+  assert.match(p.el("status").textContent, /^Recording/);
+  assert.equal(p.track.stopped, false);
+  await p.stopAndWait();
+  assert.equal(p.measured.length, 1);
+});
+
+test("the track switched off mid-run (enabled false): the guard stops at the next block", async () => {
+  const p = await page({ whisperText: HEARD, answer: () => { throw new Error("no request expected"); } });
+  await p.start();
+  p.send(new Float32Array(RATE).fill(0.1));
+  assert.match(p.el("status").textContent, /^Recording/);
+  p.track.enabled = false;
+  p.send(zeros(BLOCK));
+  assert.match(p.el("status").textContent, /^Your microphone was switched off for this page, so it is sending me silence/);
+  assert.equal(p.track.stopped, true);
+  assert.equal(p.measured.length, 0);
+});
+
+test("the track switched off with no block after it: the watch catches it within its tick", async () => {
+  const p = await page({ whisperText: HEARD, answer: () => { throw new Error("no request expected"); } });
+  await p.start();
+  p.send(new Float32Array(RATE).fill(0.1));
+  p.track.enabled = false;
+  const t0 = Date.now();
+  while (!/switched off/.test(p.el("status").textContent) && Date.now() - t0 < 2000) await new Promise((r) => setTimeout(r, 10));
+  assert.match(p.el("status").textContent, /switched off/, `after ${Date.now() - t0} ms`);
+});
+
+test("the track muted by the browser or the system: the mute event stops it at once", async () => {
+  const p = await page({ whisperText: HEARD, answer: () => { throw new Error("no request expected"); } });
+  await p.start();
+  p.send(new Float32Array(RATE).fill(0.1));
+  p.track.muted = true;
+  p.track.fire("mute");
+  assert.match(p.el("status").textContent, /^Your microphone was muted/);
+  assert.equal(p.track.stopped, true);
+});
+
+test("the track ended (unplugged, or taken by another app): the ended event stops it at once", async () => {
+  const p = await page({ whisperText: HEARD, answer: () => { throw new Error("no request expected"); } });
+  await p.start();
+  p.track.readyState = "ended";
+  p.track.fire("ended");
+  assert.match(p.el("status").textContent, /^Your microphone stopped sending me sound/);
+});
+
+test("a track already muted when it is handed over (no event will come): stopped before the first block", async () => {
+  const p = await page({ whisperText: HEARD, answer: () => { throw new Error("no request expected"); } });
+  p.track.muted = true;
+  p.el("record").click();
+  await p.settle(() => /muted/.test(p.el("status").textContent), "the guard");
+  assert.equal(p.track.stopped, true);
+});
+
+test("no samples at all (the audio context never runs): the stall rule stops it after 3 s", async () => {
+  const p = await page({ whisperText: HEARD, answer: () => { throw new Error("no request expected"); } });
+  await p.start();
+  const t0 = Date.now();
+  while (!/No sound is reaching me/.test(p.el("status").textContent) && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 25));
+  const took = Date.now() - t0;
+  assert.match(p.el("status").textContent, /^No sound is reaching me from your microphone at all/);
+  assert.ok(took >= 2900 && took < 3600, `stopped after ${took} ms`);
+  assert.equal(p.track.stopped, true);
+});
+
+test("no speech in a finished recording: one plain message in place of the cards, the downloads stay", async () => {
+  const empty = { metrics: { speechStart: null, speechEnd: null, cadence: {}, pitch: {}, volume: {}, voiceQuality: {}, inflection: null }, floored: [], evidence: { spanFound: false } };
+  const p = await page({ whisperText: "", answer: () => { throw new Error("no request expected"); }, measurement: empty });
+  await p.tick();
+  await p.record();
+  const kids = p.el("cards").children;
+  assert.equal(kids.length, 1, "one message, no card wall");
+  assert.equal(kids[0].className, "no-speech");
+  assert.match(kids[0].textContent, /^I found no speech in this recording, so there is nothing to measure\./);
+  assert.equal(p.el("sentiment-cards").children.length, 0, "no sentiment card either");
+  assert.equal(p.posts.length, 0);
+  assert.equal(p.el("download").hidden, false);
+  assert.equal(p.el("download-wav").hidden, false);
+  assert.equal(p.el("span").hidden, true);
+  assert.equal(p.el("heard").hidden, true);
+  assert.equal(p.downloadWav().type, "audio/wav");
+  assert.match(p.el("status").textContent, /^Done, but I found no speech/);
 });

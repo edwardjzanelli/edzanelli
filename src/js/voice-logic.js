@@ -67,6 +67,82 @@ export function createMeter(sampleRate) {
   };
 }
 
+/* ---------- the dead-input guard ---------- */
+
+/* A microphone that delivers nothing still lets the recording run: the audio graph hands the page blocks of exact
+   zeros, the countdown ticks, and two minutes later every card says there was no speech. The ways in are many: a
+   track muted by the system or the browser, a track switched off (enabled false), a track that ended (unplugged, or
+   taken by another app), a device the system silences (a privacy setting, a hardware mute key, the wrong default
+   input, a virtual device nothing feeds), or an audio context that never runs or stops running, so no samples
+   arrive at all. The guard watches for the three things all of those leave behind, and nothing else:
+     a dead track       readyState "ended", muted, or enabled false, read on every block and every watch tick
+     exact silence      the first DEAD_SILENCE_SECONDS of capture are every one exactly 0
+     no samples         nothing has arrived for STALL_SECONDS of wall clock
+   It never judges level. A working microphone's own noise is never exactly zero for even a millisecond, so one
+   sample that is not exactly 0, however quiet, clears the silence rule for good, and a quiet but real voice always
+   gets through. */
+export const DEAD_SILENCE_SECONDS = 3;   // the first this many seconds of capture, all exactly 0, trip the guard
+export const STALL_SECONDS = 3;          // no samples at all for this long, wall clock, trips it
+export const WATCH_MS = 250;             // how often the page reads the track and the stall clock between blocks
+
+/* What is wrong with the track, or null: "ended", "muted" or "disabled". */
+export function trackFault(track) {
+  if (!track) return null;
+  if (track.readyState === "ended") return "ended";
+  if (track.muted) return "muted";
+  if (track.enabled === false) return "disabled";
+  return null;
+}
+
+/* One guard per recording. step() takes each block as it is kept and returns "silent" on the block that completes
+   DEAD_SILENCE_SECONDS of capture with every sample exactly 0, and null otherwise. It reads no sample past that
+   bound and decides once: after a sample that is not 0, or past the bound, it always returns null. */
+export function createInputGuard(sampleRate) {
+  const need = Math.round(DEAD_SILENCE_SECONDS * sampleRate);
+  let frames = 0;
+  let heard = false;
+  return {
+    step(block) {
+      if (heard || frames >= need) return null;
+      const n = Math.min(block.length, need - frames);
+      for (let i = 0; i < n; i++) {
+        if (block[i] !== 0) { heard = true; return null; }
+      }
+      frames += n;
+      return frames >= need ? "silent" : null;
+    },
+    get heard() { return heard; },
+  };
+}
+
+/* True once no samples have arrived for STALL_SECONDS: the audio context is not running, or stopped running. */
+export const stalled = (lastSampleMs, nowMs) => nowMs - lastSampleMs >= STALL_SECONDS * 1000;
+
+const CHECK_MIC = "Check that the right microphone is selected and that it isn't muted, then try again.";
+
+/* What the visitor is told when the guard stops a recording, by reason. */
+export function deadInputMessage(reason) {
+  switch (reason) {
+    case "silent":
+      return `Your microphone is sending me silence. ${CHECK_MIC}`;
+    case "muted":
+      return `Your microphone was muted, so it is sending me silence. ${CHECK_MIC}`;
+    case "disabled":
+      return `Your microphone was switched off for this page, so it is sending me silence. ${CHECK_MIC}`;
+    case "ended":
+      return "Your microphone stopped sending me sound: it was unplugged, or another app took it over. Check that the right microphone is selected and connected, then try again.";
+    case "stalled":
+      return `No sound is reaching me from your microphone at all. ${CHECK_MIC}`;
+    default:
+      return `I stopped the recording because your microphone is not sending me sound. ${CHECK_MIC}`;
+  }
+}
+
+/* A finished recording in which measureVoice found no speech: the page shows NO_SPEECH_MESSAGE in place of the cards. */
+export const noSpeech = (result) => result?.evidence?.spanFound === false;
+
+export const NO_SPEECH_MESSAGE = "I found no speech in this recording, so there is nothing to measure. If you were speaking, I was probably listening to a different microphone, or yours was muted. Choose the right microphone next to Start, check that it isn't muted, and try again.";
+
 /* How full the level bar is, 0 to 1, over a -60 to 0 dBFS scale. */
 export const levelFraction = (db) => (Number.isFinite(db) ? Math.min(1, Math.max(0, (db + 60) / 60)) : 0);
 

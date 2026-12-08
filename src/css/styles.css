@@ -275,6 +275,9 @@ figcaption { font-size: 0.9rem; color: var(--ink-light); text-align: center; mar
 .note.voice-source { text-align: left; margin-top: 0.4rem; }
 .voice-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem 1.25rem; margin: 1.1rem 0 0.9rem; }
 .voice-controls .btn { min-width: 110px; }
+.mic-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0 0 0.9rem; font-size: 0.95rem; }
+.mic-choice select { max-width: 100%; font: inherit; padding: 0.3rem 0.5rem; border: 1px solid var(--rule); border-radius: 6px; background: #fff; color: var(--ink); }
+.no-speech { font-size: 1.05rem; color: var(--ink); margin: 0.5rem 0 1.25rem; }
 .countdown { font-family: var(--serif); font-size: 1.6rem; font-weight: 500; color: var(--navy); font-variant-numeric: tabular-nums; min-width: 3ch; }
 .meter { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1.1rem; margin-bottom: 0.5rem; }
 .level { flex: 1 1 220px; height: 10px; border-radius: 5px; background: var(--paper); border: 1px solid var(--rule); overflow: hidden; }

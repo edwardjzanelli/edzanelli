@@ -7,6 +7,10 @@
    measureVoice in another, so the page never freezes. The meter is drawn from the same samples as they arrive and
    is display only: nothing it computes reaches the measurement.
 
+   A dead input guard runs while recording (voice-logic.js, createInputGuard and trackFault): a muted, ended or
+   switched-off track, the first 3 s of capture all exact digital silence, or no samples for 3 s stops the
+   recording at once, says why, and offers the microphone picker. It never judges level, so a quiet voice records.
+
    The recording is never uploaded or stored. The audio lives in this page's memory until Measure again or the page
    closes. The network traffic is downloading Whisper, once, after the first Stop, and, only while the visitor has
    ticked the sentiment box, the words Whisper heard, posted to the token Lambda, which scores them with
@@ -15,9 +19,16 @@
 import {
   GROUP_NOTES,
   MAX_SECONDS,
+  NO_SPEECH_MESSAGE,
+  WATCH_MS,
   countdown,
   createFlow,
+  createInputGuard,
   createMeter,
+  deadInputMessage,
+  noSpeech,
+  stalled,
+  trackFault,
   fileName,
   levelFraction,
   resampleTo16k,
@@ -60,6 +71,8 @@ const el = {
   span: document.getElementById("span"),
   consent: document.getElementById("sentiment-consent"),
   sentimentCards: document.getElementById("sentiment-cards"),
+  micChoice: document.getElementById("mic-choice"),
+  mic: document.getElementById("mic"),
 };
 
 /* Where the page is, which decides what Start does, and the measurement on show (flow.shown: { result, transcript,
@@ -70,6 +83,7 @@ const flow = createFlow();
 function syncStart() {
   el.record.disabled = !flow.startEnabled();
   el.record.textContent = flow.startLabel();
+  el.mic.disabled = !(flow.stage === "idle" || flow.stage === "results");   // the choice applies from the next Start
 }
 
 const mb = (bytes) => `${(bytes / 1e6).toFixed(0)} MB`;
@@ -79,7 +93,39 @@ function setStatus(text) { el.status.textContent = text; }
 
 // ---------- recording ----------
 
-let rec = null;     // { stream, ctx, node, chunks, frames, rate, meter }
+let rec = null;     // { stream, track, ctx, node, chunks, frames, rate, meter, guard, lastSampleAt, watch }
+
+/* The microphone the visitor picked, by deviceId; "" until they pick one, and then the browser's own default is
+   opened. The picker appears once the browser will name its microphones (after the first time one is allowed), and
+   shows the one actually in use. */
+let chosenMic = "";
+
+function micConstraints() {
+  const audio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+  if (chosenMic) audio.deviceId = { exact: chosenMic };
+  return { audio };
+}
+
+async function listMics(inUse) {
+  const md = navigator.mediaDevices;
+  if (!md || !md.enumerateDevices) return;
+  let mics;
+  try {
+    mics = (await md.enumerateDevices()).filter((d) => d.kind === "audioinput" && d.deviceId);
+  } catch {
+    return;
+  }
+  if (mics.length === 0 || mics.every((d) => !d.label)) { el.micChoice.hidden = true; return; }   // not yet allowed
+  el.mic.replaceChildren(...mics.map((d, i) => {
+    const o = document.createElement("option");
+    o.value = d.deviceId;
+    o.textContent = d.label || `Microphone ${i + 1}`;
+    return o;
+  }));
+  const want = inUse || chosenMic;
+  if (want && mics.some((d) => d.deviceId === want)) el.mic.value = want;
+  el.micChoice.hidden = false;
+}
 
 function micMessage(err) {
   if (err && (err.name === "NotAllowedError" || err.name === "SecurityError")) {
@@ -101,28 +147,38 @@ async function start() {
   setStatus("Opening the microphone…");
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 },
-    });
+    stream = await navigator.mediaDevices.getUserMedia(micConstraints());
   } catch (err) {
+    if (chosenMic && err && err.name === "OverconstrainedError") chosenMic = "";   // the picked one is gone
     setStatus(micMessage(err));
     flow.to("idle");
     syncStart();
+    listMics();
     return;
   }
+  const track = stream.getAudioTracks()[0];
+  listMics(track && track.getSettings ? track.getSettings().deviceId : undefined);
+  let ctx = null;
   try {
-    const ctx = new AudioContext();
+    ctx = new AudioContext();
     await ctx.audioWorklet.addModule("js/voice-capture-worklet.js");
     const source = ctx.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(ctx, "voice-capture");
     const mute = ctx.createGain();
     mute.gain.value = 0;
     source.connect(node).connect(mute).connect(ctx.destination);
-    if (ctx.state === "suspended") await ctx.resume();
-    rec = { stream, ctx, node, chunks: [], frames: 0, rate: ctx.sampleRate, meter: createMeter(ctx.sampleRate) };
+    /* Asked, never awaited: a browser that will not start the context leaves resume() pending for good, which used
+       to hold the page at "Opening the microphone" with Start off. Now the recording begins either way, and a
+       context that never runs delivers no samples, which the guard's stall rule catches within STALL_SECONDS. */
+    if (ctx.state !== "running") ctx.resume().catch(() => {});
+    rec = {
+      stream, track, ctx, node, chunks: [], frames: 0, rate: ctx.sampleRate, meter: createMeter(ctx.sampleRate),
+      guard: createInputGuard(ctx.sampleRate), lastSampleAt: performance.now(), watch: null,
+    };
     node.port.onmessage = ({ data }) => onBlock(data);
   } catch (err) {
     stream.getTracks().forEach((t) => t.stop());
+    if (ctx) ctx.close().catch(() => {});
     setStatus("The microphone opened, but this browser could not record from it.");
     flow.to("idle");
     syncStart();
@@ -133,14 +189,57 @@ async function start() {
   el.meter.hidden = false;
   el.countdown.textContent = countdown(MAX_SECONDS);
   setStatus("Recording. Read the passage, or talk about anything, then press Stop.");
+  // The track's own events, and a watch between blocks for what has no event (enabled false) or no blocks (a stall).
+  rec.onTrack = () => watchInput();
+  track.addEventListener("mute", rec.onTrack);
+  track.addEventListener("ended", rec.onTrack);
+  rec.watch = setInterval(watchInput, WATCH_MS);
+  watchInput();   // a track can be muted or ended before the first block, and fires no event for it
+}
+
+/* The guard, between blocks: a dead track, or no samples for STALL_SECONDS. */
+function watchInput() {
+  if (!rec) return;
+  const fault = trackFault(rec.track) || (stalled(rec.lastSampleAt, performance.now()) ? "stalled" : null);
+  if (fault) deadInput(fault);
+}
+
+/* Lets go of the microphone and the audio graph, for a stop of either kind. */
+function release(r) {
+  r.node.port.onmessage = null;
+  clearInterval(r.watch);
+  if (r.onTrack) {
+    r.track.removeEventListener("mute", r.onTrack);
+    r.track.removeEventListener("ended", r.onTrack);
+  }
+  r.stream.getTracks().forEach((t) => t.stop());
+  r.ctx.close().catch(() => {});
+}
+
+/* The guard has tripped: the recording is stopped and dropped, never measured, and the visitor is told why and
+   offered the microphone picker. */
+function deadInput(reason) {
+  if (!rec) return;
+  const r = rec;
+  rec = null;
+  release(r);
+  el.meter.hidden = true;
+  flow.to("idle");
+  syncStart();
+  el.countdown.textContent = countdown(MAX_SECONDS);
+  setStatus(deadInputMessage(reason));
+  listMics();
 }
 
 function onBlock(block) {
   if (!rec) return;
+  rec.lastSampleAt = performance.now();
   const cap = MAX_SECONDS * rec.rate;
   const keep = block.length <= cap - rec.frames ? block : block.subarray(0, cap - rec.frames);
   rec.chunks.push(keep);
   rec.frames += keep.length;
+  const fault = trackFault(rec.track) || rec.guard.step(keep);
+  if (fault) { deadInput(fault); return; }
   const m = rec.meter.step(keep);
   el.levelFill.style.width = `${(levelFraction(m.level) * 100).toFixed(1)}%`;
   el.speaking.classList.toggle("on", m.speaking);
@@ -152,16 +251,20 @@ function onBlock(block) {
 
 async function stop() {
   if (!rec) return;
-  const { stream, ctx, node, chunks, frames, rate } = rec;
+  const r = rec;
+  const { chunks, frames, rate } = r;
   rec = null;
   flow.to("stopping");
   syncStart();
   const taken = { measuredAt: new Date() };
-  node.port.onmessage = null;
-  stream.getTracks().forEach((t) => t.stop());
-  ctx.close();
+  release(r);
   el.meter.hidden = true;
 
+  if (frames === 0) {   // Stop before a single sample arrived: the context never ran
+    finish(deadInputMessage("stalled"));
+    listMics();
+    return;
+  }
   const captured = new Float32Array(frames);
   let at = 0;
   for (const c of chunks) { captured.set(c, at); at += c.length; }
@@ -305,14 +408,19 @@ function renderCards(container, cards) {
 
 function showResults(result, transcript, taken, wav = null) {
   flow.show({ result, transcript, taken, wav, sentiment: { state: "off" } });
+  const none = noSpeech(result);
   el.span.textContent = spanText(result.metrics);
+  el.span.hidden = none;
   el.downloadWav.hidden = !wav;
-  renderCards(el.cards, [...resultCards(result, { wordsAvailable: transcript !== null }), ...qualityCards(result.evidence)]);
-  el.heard.hidden = transcript === null;
+  // No speech: one plain message in place of the card wall, every card of which would only say the same. The
+  // downloads stay, so the recording that held nothing can still be saved and looked at.
+  if (none) el.cards.replaceChildren(node("p", "no-speech", NO_SPEECH_MESSAGE));
+  else renderCards(el.cards, [...resultCards(result, { wordsAvailable: transcript !== null }), ...qualityCards(result.evidence)]);
+  el.heard.hidden = none || transcript === null;
   el.heardText.textContent = transcript === "" ? "(no words)" : transcript || "";
   el.results.hidden = false;
   syncStart();   // Start is back on now, even while sentiment is still pending
-  setStatus("Done. Your reading is below.");
+  setStatus(none ? "Done, but I found no speech in this recording." : "Done. Your reading is below.");
   el.results.scrollIntoView({ behavior: "smooth", block: "start" });
   updateSentiment();
 }
@@ -329,6 +437,7 @@ function showSentiment(sentiment) {
 async function updateSentiment() {
   const shown = flow.shown;
   if (!shown) return;
+  if (noSpeech(shown.result)) { el.sentimentCards.replaceChildren(); return; }   // no words to score, and no card wall
   if (!el.consent.checked) { flow.ticket(); showSentiment({ state: "off" }); return; }
   if (shown.sentiment.state === "scored" || shown.sentiment.state === "pending") return;
   if (shown.transcript === null) {
@@ -408,4 +517,9 @@ el.again.addEventListener("click", measureAgain);
 el.download.addEventListener("click", saveResults);
 el.downloadWav.addEventListener("click", saveRecording);
 el.consent.addEventListener("change", updateSentiment);
+el.mic.addEventListener("change", () => { chosenMic = el.mic.value; });
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+  navigator.mediaDevices.addEventListener("devicechange", () => listMics());
+}
+listMics();   // names show only once a microphone has been allowed here; until then the picker stays hidden
 syncStart();
