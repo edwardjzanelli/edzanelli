@@ -6,12 +6,13 @@ frontend:
         # The image this build runs on, for the log: the app sets no custom image, so it is Amplify's default.
         - grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release; node --version
         - npm ci
-        # The deploy gate's browser (scripts/voice-live.mjs): Playwright's headless Chromium. On Amazon Linux 2023
-        # (Amplify's default build image) dnf first installs the shared libraries Chromium loads, each checked
-        # against the AL2023 core repository; Playwright's own --with-deps knows only Debian and Ubuntu. If the
-        # browser cannot be installed or cannot start, the gate below is red and nothing deploys.
-        - if command -v dnf >/dev/null 2>&1; then dnf install -y -q --setopt=install_weak_deps=False nss nspr atk at-spi2-atk at-spi2-core cups-libs dbus-libs glib2 expat libdrm libxkbcommon libX11 libxcb libXext libXcomposite libXdamage libXfixes libXrandr mesa-libgbm pango cairo alsa-lib; fi
+        # The deploy gate's browser (scripts/voice-live.mjs): Playwright's headless Chromium. Then ldd lists any
+        # shared library it cannot find on this image (Amazon Linux 2023.12, where the build user is not root), and
+        # only if one is missing does dnf install them, through sudo: each package below is checked against the AL2023
+        # core repository; Playwright's own --with-deps knows only Debian and Ubuntu. If the browser cannot be
+        # installed or cannot start, the gate below is red and nothing deploys.
         - npx playwright install chromium --only-shell
+        - SHELL_BIN=$(find "$HOME/.cache/ms-playwright" -type f -name chrome-headless-shell | head -1); echo "headless shell $SHELL_BIN"; MISSING=$(ldd "$SHELL_BIN" | grep 'not found' || true); if [ -n "$MISSING" ]; then echo "missing libraries:"; echo "$MISSING"; sudo -n dnf install -y -q --setopt=install_weak_deps=False nss nspr atk at-spi2-atk at-spi2-core cups-libs dbus-libs glib2 expat libdrm libxkbcommon libX11 libxcb libXext libXcomposite libXdamage libXfixes libXrandr mesa-libgbm pango cairo alsa-lib; else echo "no missing libraries"; fi
     build:
       commands:
         - npm run build
