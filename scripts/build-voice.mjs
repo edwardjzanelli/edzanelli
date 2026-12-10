@@ -63,3 +63,12 @@ lines[1] = `// Source commit: ${stamp.commit} (SeniorMinder, vendored into edzan
 writeFileSync(OUT, lines.join('\n'));
 
 console.log(`built website/js/vendor/voice-health-browser.js: ${built.bytes} bytes (${built.gzipBytes} gzipped), SeniorMinder ${stamp.commit.slice(0, 8)}, ${stamp.files.length} vendored files verified`);
+
+// The Voice lab's analysis bundle: the period marks, pitch track, pauses and syllables from the same verified tree.
+const { buildVoiceLab } = await import(pathToFileURL(path.join(SITE, 'scripts', 'build-voice-lab.mjs')).href);
+try {
+    const lab = await buildVoiceLab();
+    console.log(`built website/js/vendor/voice-lab-analysis.js: ${lab.bytes} bytes, SeniorMinder ${stamp.commit.slice(0, 8)}`);
+} catch (e) {
+    fail(e.message);
+}
