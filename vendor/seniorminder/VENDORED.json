@@ -1,7 +1,7 @@
 {
   "source": "SeniorMinder",
-  "commit": "3a96f771b6c8ac0a03cc00b82e3664d6b48dc925",
-  "date": "2026-12-10T05:25:58.522Z",
+  "commit": "514695e2bfd7635a8d3b8574564dc735ae15af50",
+  "date": "2026-12-10T05:46:08.728Z",
   "syncedBy": "scripts/sync-seniorminder-voice.mjs",
   "note": "Generated. Do not edit anything under vendor/seniorminder by hand; run the sync script again.",
   "benchNeeds": [
@@ -99,7 +99,7 @@
     },
     {
       "path": "packages/voice/src/ReliabilityFloors.js",
-      "sha256": "62ed5e583debe6ab51fc633c4171ee2ca8b3c8b9601a38faf2737036bd7c9331"
+      "sha256": "59e7bb528888130ff4be3a41c65dfcd6d3b106c17281015f1d57258b670d2a78"
     },
     {
       "path": "packages/voice/src/SentimentAnalyzer.js",
