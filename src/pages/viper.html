@@ -1,0 +1,81 @@
+<!-- meta
+{
+  "path": "viper.html",
+  "title": "1994 Dodge Viper RT/10, Emerald Green Pearl Coat, 28,561 Miles",
+  "description": "Asking Price: $49,900 OBO. 1994 Dodge Viper RT/10, Emerald Green Pearl Coat exterior with tan leather interior. 28,561 miles. Same owner since December 1996.",
+  "og_description": "Asking Price: $49,900 OBO. Emerald Green Pearl Coat exterior with tan leather interior. 28,561 miles. Same owner since December 1996.",
+  "header": "header-site",
+  "head": "head-media",
+  "media": "viper-media.json",
+  "scripts": ["js/site.js", "js/viper.js"]
+}
+-->
+<main class="viper">
+  <figure class="viper-hero">
+    <img src="{{hero_url}}" srcset="{{hero_thumb_url}} 480w, {{hero_url}} 2000w" sizes="(min-width: 1040px) 992px, 100vw"
+         width="{{hero_width}}" height="{{hero_height}}" alt="1994 Dodge Viper RT/10, Emerald Green Pearl Coat" fetchpriority="high">
+  </figure>
+
+  <div class="wrap narrow viper-body">
+    <h1>1994 Dodge Viper RT/10, Emerald Green Pearl Coat, 28,561 Miles</h1>
+    <p class="viper-price">Asking Price: $49,900 OBO</p>
+
+    <p>Offered for sale is my 1994 Dodge Viper RT/10, finished in beautiful Emerald Green Pearl Coat with a tan leather interior. I've owned this car since December 1996, nearly 30 years, and have driven it approximately 27,000 miles during my ownership.</p>
+    <p>This first-generation Viper is largely factory original, with modifications limited to an upgraded Pioneer stereo head unit and Precision Power amplifier. It retains its iconic 8.0-liter V10 engine, producing 400 horsepower and 465 lb-ft of torque, paired with a 6-speed manual transmission.</p>
+    <p>The Emerald Green and tan color combination is particularly attractive on these early RT/10s, and the car has been carefully maintained throughout my ownership.</p>
+
+    <section class="card accent-teal viper-card" aria-labelledby="viper-highlights">
+      <h2 id="viper-highlights">Highlights</h2>
+      <ul class="viper-list">
+        <li>28,561 miles</li>
+        <li>Same owner since December 1996</li>
+        <li>Emerald Green Pearl Coat exterior with tan leather interior</li>
+        <li>8.0-liter V10 engine, 400 horsepower</li>
+        <li>6-speed manual transmission</li>
+        <li>Factory 17-inch three-spoke wheels</li>
+        <li>Limited-slip differential</li>
+        <li>Side-mounted dual exhausts</li>
+        <li>Removable side windows</li>
+        <li>Factory air conditioning</li>
+        <li>Original soft top and tonneau cover</li>
+        <li>Owner's manual</li>
+        <li>Carfax report showing no reported accidents</li>
+      </ul>
+    </section>
+
+    <section class="card accent-brass viper-card" aria-labelledby="viper-condition">
+      <h2 id="viper-condition">Condition and disclosures</h2>
+      <p>The car presents very well for its age, with minor exterior scratches consistent with normal use. The rear bumper was repainted previously.</p>
+      <p>The tires have 2014 date codes and should be replaced before regular driving. Their age has been considered in the asking price.</p>
+      <p>The Carfax report contains a mileage inconsistency from March 2016 that I believe resulted from a clerical error. I submitted a dispute to Carfax regarding this entry.</p>
+      <p class="viper-doc"><a href="{{carfax_url}}">Carfax report (PDF)</a></p>
+    </section>
+  </div>
+
+  <section class="wrap viper-gallery" aria-label="Photos and videos">
+    <script type="application/json" id="viper-media">{{media_json}}</script>
+    <ul class="viper-grid" id="viper-grid"></ul>
+  </section>
+
+  <div class="wrap narrow viper-body viper-close">
+    <p>Additional photos and videos are available, including detailed walkarounds and demonstrations of the car.</p>
+    <p class="viper-offer">Offered at $49,900 or best reasonable offer.</p>
+    <p><strong>Serious buyers:</strong> Please email me with your name, phone number and when you'd like to see the car. The car is shown by appointment. Driving it requires payment in full. A pre-purchase inspection, at your expense, is welcome.</p>
+    <div class="links"><a href="mailto:{{email}}?subject=1994%20Viper%20RT%2F10">Email me</a></div>
+  </div>
+
+  <div class="viper-lightbox" id="viper-lightbox" role="dialog" aria-modal="true" aria-label="Media viewer" hidden>
+    <div class="viper-lb-stage" id="viper-lb-stage"></div>
+    <p class="viper-lb-caption" id="viper-lb-caption" hidden></p>
+    <p class="viper-lb-count" id="viper-lb-count" aria-live="polite"></p>
+    <button type="button" class="viper-lb-btn viper-lb-close" id="viper-lb-close" aria-label="Close">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+    <button type="button" class="viper-lb-btn viper-lb-prev" id="viper-lb-prev" aria-label="Previous">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <button type="button" class="viper-lb-btn viper-lb-next" id="viper-lb-next" aria-label="Next">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+    </button>
+  </div>
+</main>

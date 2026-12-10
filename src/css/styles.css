@@ -394,6 +394,57 @@ details.note.limits p { margin-top: 0.5rem; }
 .lab-why { margin-top: 2.5rem; }
 
 /* ------------------------------------------------------------
+   Viper listing (/viper): hero, price, two cards, gallery, lightbox
+   ------------------------------------------------------------ */
+.viper-hero { max-width: var(--max); margin: 2rem auto 0; padding: 0 1.5rem; position: relative; z-index: 2; }
+.viper-hero img { width: 100%; border-radius: 18px; box-shadow: var(--shadow-lift); background: #E9E4DC; }
+.viper-body { padding-top: 2.5rem; }
+.viper-body h1 { text-align: center; margin-bottom: 0.75rem; }
+.viper-price { font-family: var(--serif); font-size: clamp(1.7rem, 3.4vw, 2.2rem); font-weight: 600; color: var(--navy); text-align: center; margin-bottom: 2rem; }
+.viper-card { margin: 2rem 0; }
+.viper-card h2 { font-size: 1.6rem; margin-bottom: 0.9rem; }
+.viper-list { list-style: none; margin: 0; }
+.viper-list li { padding: 0.35rem 0; border-bottom: 1px solid var(--rule-soft); color: var(--ink-light); }
+.viper-list li:last-child { border-bottom: 0; }
+.viper-doc a, .viper-close .links a { font-family: var(--serif); font-size: 1.25rem; font-weight: 500; }
+.viper-gallery { padding-top: 0.5rem; padding-bottom: 1rem; }
+.viper-grid { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0.6rem; }
+.viper-thumb { position: relative; display: block; width: 100%; aspect-ratio: 1 / 1; padding: 0; border: 0; border-radius: 10px;
+               overflow: hidden; background: #E9E4DC; cursor: pointer; }
+.viper-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.viper-play { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%;
+              background: rgba(27, 42, 65, 0.72); box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); }
+.viper-play::after { content: ""; position: absolute; left: 18px; top: 14px; border-style: solid; border-width: 9px 0 9px 15px;
+                     border-color: transparent transparent transparent #fff; }
+.viper-dur { position: absolute; right: 6px; bottom: 6px; padding: 0 0.4rem; border-radius: 4px; background: rgba(27, 42, 65, 0.78);
+             color: #fff; font-size: 0.78rem; font-weight: 400; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.viper-close { padding-top: 1.5rem; padding-bottom: 3.5rem; text-align: center; }
+.viper-offer { font-family: var(--serif); font-size: 1.35rem; font-weight: 500; color: var(--navy); }
+
+.viper-locked, .viper-locked body { overflow: hidden; }
+.viper-lightbox { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center;
+                  padding: 3.5rem 4rem 1rem; background: rgba(20, 30, 46, 0.96); }
+.viper-lb-stage { flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
+.viper-lb-stage img, .viper-lb-stage video { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain;
+                                             border-radius: 6px; background-size: cover; background-position: center; }
+.viper-lb-caption { margin: 0.75rem 0 0; color: #E9E4DC; font-family: var(--serif); font-size: 1.2rem; text-align: center; max-width: 40em; }
+.viper-lb-count { margin: 0.35rem 0 0; color: #AEB8C4; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.viper-lb-btn { position: absolute; width: 48px; height: 48px; display: flex; align-items: center; justify-content: center;
+                border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.1); cursor: pointer; }
+.viper-lb-btn svg { width: 24px; height: 24px; fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.viper-lb-close { top: 0.75rem; right: 0.75rem; }
+.viper-lb-prev { left: 0.75rem; top: 50%; margin-top: -24px; }
+.viper-lb-next { right: 0.75rem; top: 50%; margin-top: -24px; }
+
+@media (max-width: 639px) {
+  .viper-hero { padding: 0; margin-top: 0; }
+  .viper-hero img { border-radius: 0; }
+  .viper-grid { grid-template-columns: repeat(3, 1fr); gap: 0.35rem; }
+  .viper-lightbox { padding: 3.5rem 0.5rem 1rem; }
+  .viper-lb-prev, .viper-lb-next { top: auto; bottom: 0.75rem; margin-top: 0; }
+}
+
+/* ------------------------------------------------------------
    Prose pages (privacy)
    ------------------------------------------------------------ */
 .prose { padding: 3rem 0 4rem; }
