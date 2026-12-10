@@ -13,7 +13,8 @@
     "gate:voice": "node scripts/voice-live.mjs --browser chromium",
     "voice-live:firefox": "node scripts/voice-live.mjs --browser firefox",
     "sync:seniorminder-voice": "node scripts/sync-seniorminder-voice.mjs",
-    "serve": "npx --yes serve website -l 8080"
+    "serve": "npx --yes serve website -l 8080",
+    "lab:dev": "node scripts/voice-lab-dev.mjs"
   },
   "devDependencies": {
     "@heygen/liveavatar-web-sdk": "0.0.18",
