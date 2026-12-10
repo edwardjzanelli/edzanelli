@@ -274,7 +274,7 @@ export function gateChecks(pcmLength, result, analysis) {
     check("snr", quiet ? "quiet" : "noisy", `speech above the room, dB (measureVoice evidence.snrDb); speech level ${Number.isFinite(level) ? level : "?"} dBFS`, ev.snrDb, ">=", GATE.snrLimitDb),
     check("periods", "voicing", "glottal periods marked (analyze)", g.periods, ">=", GATE.minPeriods),
     check("voiced", "voicing", "share of the speaking time inside marked voiced runs (analyze)", g.voicedShare, ">=", GATE.minVoicedShare),
-    check("agreement", "marks", "share of marked periods within 20 % of the pitch track's period, doubled cycles merged (analyze)", g.agreement, ">=", GATE.minAgreement),
+    check("agreement", "marks", "share of marked periods within 20 % of the pitch track's period (analyze)", g.agreement, ">=", GATE.minAgreement),
   ];
 }
 /* The reason the gate refuses, or null. */
@@ -328,9 +328,7 @@ export function analyze(pcm, tools) {
 
   // The glottal period marks, as runs of cycle starts in samples of the clip.
   const marks = mc.periodMarks(span);
-  // Where the marker put two marks in one cycle of the pitch track's period, the pair is merged (mergeHalfMarks).
-  const merged = { pairs: 0 };
-  const runs = marks.map((run) => mergeHalfMarks(run.map((p) => s0 + p.pos), frameAt, frameF0, merged)).filter((r) => r.length >= 3);
+  const runs = marks.map((run) => run.map((p) => s0 + p.pos)).filter((r) => r.length >= 3);
 
   // The pauses inside the span, by the one pause detector, as [start, end] samples of the clip.
   const origin = Math.floor(spanStart * SR);
@@ -342,7 +340,7 @@ export function analyze(pcm, tools) {
   const onsetStep = (VoiceConstants.AUDIO.SYLLABLE_WINDOW_MS / 1000) * SR;
   const onsets = syllableOnsets(span, SR, { loudest }).map((k) => s0 + k * onsetStep);
 
-  // The gate on the marks themselves (the metric code's own marks, doubled cycles merged, before any gap is filled). Every input is kept in
+  // The gate on the marks themselves (the metric code's own marks, before any gap is filled). Every input is kept in
   // `gate`, refused or not, with where the periods that disagree fall: no voiced frame of the pitch track within
   // 50 ms (noFrame), or the period at about half, twice, or some other multiple of the track's (ratio, mark period
   // over track period).
@@ -366,7 +364,7 @@ export function analyze(pcm, tools) {
   const speakingSamples = (spanEnd - spanStart - pauseInfo.totalDuration) * SR;
   const gate = {
     spanSeconds: spanEnd - spanStart, speakingSeconds: speakingSamples / SR, voicedFrames: frames.length,
-    periods, agreeing: agree, agreement: periods ? agree / periods : null, disagreeing: off, mergedPairs: merged.pairs,
+    periods, agreeing: agree, agreement: periods ? agree / periods : null, disagreeing: off,
     voicedSeconds: voicedSamples / SR, voicedShare: speakingSamples > 0 ? voicedSamples / speakingSamples : null,
   };
   if (periods < GATE.minPeriods || voicedSamples < GATE.minVoicedShare * speakingSamples) return { ok: false, reason: "voicing", gate };
@@ -414,38 +412,6 @@ export function analyze(pcm, tools) {
    periodMarks uses. A step whose best match is under FILL_MATCH_MIN ends the fill there; that sound is left unvoiced.
    Returns the runs of marks, in samples of the clip, in order. */
 const FILL_MATCH_MIN = 0.3;
-
-/* One run of marks (samples of the clip) with every doubled cycle merged. The metric code's marker
-   (MetricsCalculator.periodMarks) puts a second mark inside a cycle where the waveform has two comparable peaks per
-   period: the interval is then about half the pitch track's period there, and the next mark closes the cycle. On a
-   real microphone read (round 9) 28 % of the marked periods were such halves, where the pitch track and an
-   independent autocorrelation agreed on the period, so the track, not the marker, was right. A mark at 0.4-0.6 of the
-   track's period after the last kept mark, followed by one at 0.8-1.2 of it, is dropped; the track's period is read
-   from its voiced frame nearest the cycle, within 50 ms, else nothing is merged there. merged.pairs counts the drops. */
-export function mergeHalfMarks(run, frameAt, frameF0, merged = { pairs: 0 }) {
-  const periodAt = (pos) => {
-    let lo = 0, hi = frameAt.length - 1;
-    if (hi < 0) return null;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (frameAt[m] < pos) lo = m + 1; else hi = m; }
-    const i = lo > 0 && Math.abs(frameAt[lo - 1] - pos) < Math.abs(frameAt[lo] - pos) ? lo - 1 : lo;
-    return Math.abs(frameAt[i] - pos) < 0.05 * SR ? SR / frameF0[i] : null;
-  };
-  const out = [run[0]];
-  for (let k = 1; k < run.length; k++) {
-    const t = out[out.length - 1];
-    if (k + 1 < run.length) {
-      const P = periodAt((t + run[k + 1]) / 2);
-      if (P && Math.abs((run[k] - t) / P - 0.5) <= 0.1 && Math.abs((run[k + 1] - t) / P - 1) <= 0.2) {
-        merged.pairs++;
-        out.push(run[k + 1]);
-        k++;
-        continue;
-      }
-    }
-    out.push(run[k]);
-  }
-  return out;
-}
 
 export function fillMarks(x, frameAt, frameF0, runs) {
   const hop = Math.floor(SR * 0.0075);

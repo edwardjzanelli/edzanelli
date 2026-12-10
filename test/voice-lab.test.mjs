@@ -29,7 +29,7 @@
          visitor who has the model already.
      (g) the quality gate (gateChecks) names the right reason: a short read is told it is short, whatever else it
          fails, and REAL_MIC (the failing check's values from a real microphone, as numbers: no audio in the
-         repository) passes.
+         repository) passes; a second peak in one cycle of every six is not marked as a cycle, and the read passes.
 
    "Within tolerance" is SeniorMinder's own: the tolerance each reading's reliability floor was derived at
    (vendor/seniorminder/packages/voice/src/ReliabilityFloors.js, FLOORS), the spread inside which two measurements
@@ -520,25 +520,30 @@ test("(g) every other reason names its own cause", () => {
   for (const reason of ["short", "clipped", "quiet", "noisy", "voicing", "marks"]) assert.ok(E.gateMessage(reason).length > 40, reason);
 });
 
-/* A REAL MICROPHONE'S DOUBLED CYCLES, as numbers (no audio in the repository). On Ed's real-microphone read (2026-12-09,
-   17.05 s) the gate refused with agreement 0.700 against 0.85: of 1336 marked periods, 374 were at half the pitch
-   track's period (the track, 150 Hz median, agreed with an independent autocorrelation; the marks were at twice it).
-   The metric code's marker had put a second mark inside about one cycle in six. Here the synthesized voice's own marks
-   get the same: a mark halfway through every sixth cycle, 28 % of the periods at half the track's. Round 8 refused it
-   ("marks"); the merged marks (mergeHalfMarks) are within the gate. */
-class DoubledCycles extends tools.MetricsCalculator {
-  periodMarks(span) {
-    let c = 0;
-    return super.periodMarks(span).map((run) => run.flatMap((p, k) => (k > 0 && ++c % 6 === 0 ? [{ pos: (run[k - 1].pos + p.pos) / 2 }, p] : [p])));
-  }
-}
-
-test("(g) a mark halfway through one cycle in six, as on Ed's real microphone, is merged and the read accepted", () => {
-  const doubled = E.analyze(voice.pcm, { ...tools, MetricsCalculator: DoubledCycles });
-  assert.equal(doubled.ok, true, `refused: ${doubled.reason} (agreement ${doubled.gate && doubled.gate.agreement})`);
-  assert.ok(doubled.gate.mergedPairs > 0, "no doubled cycle was merged");
-  assert.ok(doubled.gate.agreement >= E.GATE.minAgreement, `agreement ${doubled.gate.agreement}`);
-  assert.ok(doubled.gate.agreement >= analysis.gate.agreement - 0.01, `merged ${doubled.gate.agreement}, the voice's own ${analysis.gate.agreement}`);
+/* A REAL MICROPHONE'S TWO PEAKS PER CYCLE, synthesized (no audio in the repository). On Ed's real-microphone read
+   (2026-12-09, 17.05 s) SeniorMinder's marker (MetricsCalculator.periodMarks, vendored) put a second mark inside about
+   one cycle in six where the waveform had two comparable peaks: 374 of 1336 marked periods at half the pitch track's
+   period, and the gate refused with agreement 0.700 against 0.85 until the lab merged them. Since SeniorMinder r326-a
+   the marker marks a voiced run at its sub-cycles only when nearly all its cycles call for it, so it no longer makes
+   those marks and the lab has nothing to merge. Here: 4 s of glottal pulses every 128 samples (125 Hz), each exciting
+   one decaying response, and in every sixth cycle a second pulse of 0.9 the amplitude 0.45 of a period after the
+   first. No marked period is at half the track's, and the read is accepted. */
+test("(g) a second peak in one cycle of every six, as on Ed's real microphone, is not marked as a cycle, and the read is accepted", () => {
+  // 1 s of quiet room (−70 dBFS) either side: the speech span is found against the room, as on a real read.
+  const SR = 16000, T = 128, n = 4 * SR, L = 400, pad = SR;
+  const x = new Float32Array(n + 2 * pad);
+  const h = (t) => (t < 0 || t >= L ? 0 : Math.exp(-t / 30) * (Math.sin(2 * Math.PI * 500 * t / SR) + 0.5 * Math.sin(2 * Math.PI * 1500 * t / SR)));
+  const add = (t0, amp) => { for (let i = Math.ceil(t0); i < Math.min(pad + n, t0 + L); i++) x[i] += amp * h(i - t0); };
+  for (let k = 0, t = pad + 10; t < pad + n; k++, t += T) { add(t, 1); if (k % 6 === 0) add(t + 0.45 * T, 0.9); }
+  let peak = 0;
+  for (const v of x) peak = Math.max(peak, Math.abs(v));
+  let seed = 1;
+  const room = () => 10 ** (-70 / 20) * (((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648) - 0.5);
+  const pcm = x.map((v) => v * 10 ** (-12 / 20) / peak + room());
+  const an = E.analyze(pcm, tools);
+  assert.equal(an.ok, true, `refused: ${an.reason} (agreement ${an.gate && an.gate.agreement})`);
+  assert.equal(an.gate.disagreeing.half, 0, `${an.gate.disagreeing.half} of ${an.gate.periods} periods at half the track's`);
+  assert.ok(an.gate.agreement >= 0.99, `agreement ${an.gate.agreement}`);
 });
 
 /* ---------- a card's Reset ---------- */
