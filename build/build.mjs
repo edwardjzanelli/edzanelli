@@ -24,6 +24,8 @@
 //   {{scripts}}          <script> tags for "scripts" and "module_scripts"
 //   {{partial:name}}     inline partials/name.html (usable inside pages and partials)
 //   {{current:name}}     ' aria-current="page"' when the page's "current" field equals name
+//   {{on:name:A|B}}      A when the page's "current" field equals name, else B (no | or } in either): the menu's one
+//                        voice item is "Voice Lab" on the Voice page and "Voice" everywhere else
 
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, cpSync, rmSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -45,7 +47,8 @@ const partial = (name) => read(join(src, "partials", `${name}.html`)).trimEnd();
 function expand(text, meta) {
   return text
     .replace(/\{\{partial:([\w-]+)\}\}/g, (_, name) => expand(partial(name), meta))
-    .replace(/\{\{current:([\w-]+)\}\}/g, (_, name) => (meta.current === name ? ' aria-current="page"' : ""));
+    .replace(/\{\{current:([\w-]+)\}\}/g, (_, name) => (meta.current === name ? ' aria-current="page"' : ""))
+    .replace(/\{\{on:([\w-]+):([^|}]*)\|([^}]*)\}\}/g, (_, name, a, b) => (meta.current === name ? a : b));
 }
 
 const outFile = (path) => (path === "" ? "index.html" : path.endsWith(".html") ? path : `${path}/index.html`);
