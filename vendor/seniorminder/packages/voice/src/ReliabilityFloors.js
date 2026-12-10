@@ -63,8 +63,14 @@ export const FLOORS = Object.freeze({
     // reads HNR, was re-derived too and stays 110.
     'voiceQuality.harmonic_to_noise': { evidence: 'voicedFrames', min: 527, tolerance: '±2 dB' },   // split-half (9); was 141 under the tracker's r at its period
     'voiceQuality.spectral_centroid': { evidence: 'centroidWindows', min: 65, tolerance: '±15 %' },   // Hann window (12-06): pairs 5; raised by split-half (2126 vs 2549 Hz at 63) (10); untapered it was pairs 11, the same 65
-    'voiceQuality.jitter': { evidence: 'glottalPeriods', min: 196, tolerance: '±0.01 (1 point of jitter)' },   // pairs 62; raised by split-half (0.026 vs 0.037 at 183) (11); was 458
-    'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: 225, tolerance: '±0.03 (3 points of shimmer)' },   // split-half (10), amplitudes at peakMarks (604 at the cc marks); was 392 (pairs 98, raised by split-half)
+    // Jitter and shimmer re-derived 2026-12-09 (r326-a) when periodMarks stopped marking half cycles, so glottalPeriods
+    // no longer counts them (10.8 % fewer across the 9,393-clip Praat set). Ed's ruling: the same pairs and alternating
+    // split-half, on the live speech of that set (1,369 clips: no TV, no synthesised voice; list outside the repo,
+    // C:/tmp/r326-floors/list-real.json). The same run on the code before the change read 1939 and 906 on that set, and
+    // the new code on the 38 recordings the old floors came from reads 184 and 204: the rise is the larger set's, not the
+    // new count's. Was 196 (pairs 62; raised by split-half) and 225 (split-half; amplitudes at peakMarks).
+    'voiceQuality.jitter': { evidence: 'glottalPeriods', min: 431, tolerance: '±0.01 (1 point of jitter)' },   // pairs not reached; split-half (19 of 653)
+    'voiceQuality.shimmer': { evidence: 'glottalPeriods', min: 813, tolerance: '±0.03 (3 points of shimmer)' },   // pairs 82; raised by split-half (0.178 vs 0.145 at 811) (10 of 656)
     'inflection': { evidence: 'voicedFrames', min: 110, tolerance: '±1 on 0-10' },   // split-half (17), on pitch.variation_st; also needs every input recorded (pitch.mean_hz: 625 frames)
     // REMOVED (Ed's ruling: a metric that reaches no floor is not computed or stored): cadence.pause_count (halves 19
     // vs 26 pauses at 29.9 s each) and cadence.pause_duration_total (5.10 vs 5.53 s) — both grow with the span, so

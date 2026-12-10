@@ -1,7 +1,7 @@
 {
   "source": "SeniorMinder",
-  "commit": "291d2656500a0e995d88778e6ae16eda54ea982b",
-  "date": "2026-12-07T06:41:15.452Z",
+  "commit": "3a96f771b6c8ac0a03cc00b82e3664d6b48dc925",
+  "date": "2026-12-10T05:25:58.522Z",
   "syncedBy": "scripts/sync-seniorminder-voice.mjs",
   "note": "Generated. Do not edit anything under vendor/seniorminder by hand; run the sync script again.",
   "benchNeeds": [
@@ -91,7 +91,7 @@
     },
     {
       "path": "packages/voice/src/MetricsCalculator.js",
-      "sha256": "0516ab6a927ea181ea1bb42f2da4cb0ae1a9a8483f585cbe124ccaf0268efb99"
+      "sha256": "01d8f9d62db57c51548b24a40783aed7ac7c1944668d48f41e8107b6e94645a1"
     },
     {
       "path": "packages/voice/src/Pooling.js",
@@ -99,7 +99,7 @@
     },
     {
       "path": "packages/voice/src/ReliabilityFloors.js",
-      "sha256": "c41e7e1e079ef5387d6e3da2c58264142a5d3461c01a94c3dbeaa8de38fe9ddb"
+      "sha256": "62ed5e583debe6ab51fc633c4171ee2ca8b3c8b9601a38faf2737036bd7c9331"
     },
     {
       "path": "packages/voice/src/SentimentAnalyzer.js",

@@ -56,8 +56,16 @@ const AMPLITUDE_FACTOR = 1.6;
 const PERIOD_MATCH_MIN = 0.55;
 /** Shimmer's amplitude at a mark: Hann-windowed RMS from this share of the period before to this share after (Praat's). */
 const AMPLITUDE_HALF_SPAN = 0.2;
-/** periodMarks: a sub-cycle near half the matched lag is the glottal cycle when it matches at least this share as well. */
+/** periodMarks: a sub-cycle near half the matched lag qualifies as the glottal cycle when it matches at least this share as well. */
 const SUBCYCLE_MATCH = 0.9;
+/**
+ * periodMarks: a voiced run is marked at its sub-cycles only when at least this share of its cycles qualify (r326-a,
+ * 2026-12-09). On 1,238 real runs of 10 or more cycles one reached 0.9 and most were under 0.4; a voice whose periods
+ * alternate qualifies on every cycle. On 1,879 clips against Praat's local jitter (median off): every qualifying cycle
+ * taken 14.86 %, none taken 11.82 %, 0.7 11.82 %, 0.9 11.78 %; the voice lab's merge of half marks afterwards 13.13 %.
+ * None taken, and the lab's merge, read the alternating voice's jitter 0.000 (true 0.020); 0.9 reads 0.0188.
+ */
+const SUBCYCLE_RUN_SHARE = 0.9;
 /**
  * THE PITCH TRACKER'S CONSTANTS — Praat's defaults for its autocorrelation pitch analysis (Boersma 1993; Praat's
  * "To Pitch (ac)"): a frame is voiced when its best candidate's corrected autocorrelation reaches VOICING_THRESHOLD;
@@ -1245,7 +1253,8 @@ export class MetricsCalculator {
      * Matching whole cycles, not picking each cycle's highest sample: on his dev1 takes peak-picking hopped between two
      * near-equal peaks of a cycle and read jitter 0.055-0.10; matching read 0.017-0.051 (2026-11-06). On 300 clips
      * over our floors (2026-12-05), peak picking under Praat's rules read a median 207 % off Praat's jitter; these
-     * marks read 11.5 %.
+     * marks read 11.5 %. On all 9,393 comparison clips (r326-a, 2026-12-09) they read 15.07 % before the sub-cycle run
+     * share and 12.11 % with it (9.51 % over the jitter floor); mean F0, HNR and shimmer are unchanged.
      * @param {Float32Array} audioData - Full recording PCM data.
      * @returns {Array<Array<{pos: number}>>} each run of marks: the cycle boundaries, in samples.
      */
@@ -1266,52 +1275,67 @@ export class MetricsCalculator {
                 const k = Math.max(0, Math.min(r.length - 1, Math.round((pos - a - PITCH_FRAME_SAMPLES / 2) / PITCH_HOP_SAMPLES)));
                 return this.sampleRate / r[k].pitch;
             };
-            let p = a;
             const T0 = Math.round(periodAt(a));
-            let top = -1;
-            for (let i = a; i < a + T0 && i < b; i++) if (Math.abs(audioData[i]) > top) { top = Math.abs(audioData[i]); p = i; }
-            let marks = [{ pos: p }];
-            for (;;) {
-                const T = periodAt(p), L = Math.round(T);
-                const lo = Math.ceil(PERIOD_SEARCH.from * T), hi = Math.floor(PERIOD_SEARCH.to * T);
-                const ip = Math.floor(p);
-                if (ip + hi + L >= b) break;
-                const corr = (lag, len = L) => {
-                    let c = 0, e1 = 0, e2 = 0;
-                    for (let i = 0; i < len; i++) { const u = audioData[ip + i], v = audioData[ip + lag + i]; c += u * v; e1 += u * u; e2 += v * v; }
-                    return e1 > 0 && e2 > 0 ? c / Math.sqrt(e1 * e2) : 0;
-                };
-                const cs = [];
-                let best = lo;
-                for (let lag = lo; lag <= hi; lag++) { cs.push(corr(lag)); if (cs[cs.length - 1] > cs[best - lo]) best = lag; }
-                const k = best - lo, y0 = cs[k - 1] ?? cs[k], y1 = cs[k], y2 = cs[k + 1] ?? cs[k], den = y0 - 2 * y1 + y2;
-                let P = best + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (y0 - y2) / den)) : 0);
-                // THE CYCLE, NOT TWO OF THEM: a voice whose periods alternate (T·1.01, T·0.99, ...) is periodic at 2T,
-                // and the tracker may read 2T (corrected r(2T) = 1 beats r(T) ≈ 0.93-0.98, which Praat's octave cost
-                // does not overturn). Jitter is per glottal cycle, so a sub-cycle near P/2 that matches the next one
-                // within SUBCYCLE_MATCH of the whole match is the cycle. Its two halves must also carry like energy
-                // (within AMPLITUDE_FACTOR², Praat's amplitude factor): a glottal pulse's ringing and its decayed tail
-                // match in shape once normalised, and are not two cycles (300 clips, 2026-12-05: jitter 13.8 % off
-                // Praat without this, 11.5 % with it).
-                const lo2 = Math.max(Math.ceil(this.sampleRate / PITCH.MAX_FREQ), Math.ceil(0.4 * P)), hi2 = Math.floor(0.6 * P);
-                if (lo2 <= hi2) {
-                    const cs2 = [];
-                    let best2 = lo2;
-                    for (let lag = lo2; lag <= hi2; lag++) { cs2.push(corr(lag, lag)); if (cs2[cs2.length - 1] > cs2[best2 - lo2]) best2 = lag; }
-                    const k2 = best2 - lo2, z0 = cs2[k2 - 1] ?? cs2[k2], z1 = cs2[k2], z2 = cs2[k2 + 1] ?? cs2[k2], den2 = z0 - 2 * z1 + z2;
-                    let h1 = 0, h2 = 0;
-                    for (let i = 0; i < best2; i++) { h1 += audioData[ip + i] ** 2; h2 += audioData[ip + best2 + i] ** 2; }
-                    const alike = h1 > 0 && h2 > 0 && Math.max(h1, h2) / Math.min(h1, h2) <= AMPLITUDE_FACTOR ** 2;
-                    if (alike && z1 >= SUBCYCLE_MATCH * y1) P = best2 + (den2 < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (z0 - z2) / den2)) : 0);
+            let first = a, top = -1;
+            for (let i = a; i < a + T0 && i < b; i++) if (Math.abs(audioData[i]) > top) { top = Math.abs(audioData[i]); first = i; }
+            // One walk over the run. takeSubcycle: each cycle whose sub-cycle qualifies ends at the sub-cycle.
+            // Either way the walk counts its cycles and those whose sub-cycle qualifies.
+            const walk = (takeSubcycle) => {
+                const out = [];
+                let p = first, marks = [{ pos: p }], cycles = 0, calls = 0;
+                for (;;) {
+                    const T = periodAt(p), L = Math.round(T);
+                    const lo = Math.ceil(PERIOD_SEARCH.from * T), hi = Math.floor(PERIOD_SEARCH.to * T);
+                    const ip = Math.floor(p);
+                    if (ip + hi + L >= b) break;
+                    const corr = (lag, len = L) => {
+                        let c = 0, e1 = 0, e2 = 0;
+                        for (let i = 0; i < len; i++) { const u = audioData[ip + i], v = audioData[ip + lag + i]; c += u * v; e1 += u * u; e2 += v * v; }
+                        return e1 > 0 && e2 > 0 ? c / Math.sqrt(e1 * e2) : 0;
+                    };
+                    const cs = [];
+                    let best = lo;
+                    for (let lag = lo; lag <= hi; lag++) { cs.push(corr(lag)); if (cs[cs.length - 1] > cs[best - lo]) best = lag; }
+                    const k = best - lo, y0 = cs[k - 1] ?? cs[k], y1 = cs[k], y2 = cs[k + 1] ?? cs[k], den = y0 - 2 * y1 + y2;
+                    let P = best + (den < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (y0 - y2) / den)) : 0);
+                    // A SUB-CYCLE near P/2 QUALIFIES when it matches the next one within SUBCYCLE_MATCH of the whole
+                    // match and its two halves carry like energy (within AMPLITUDE_FACTOR², Praat's amplitude factor:
+                    // a glottal pulse's ringing and its decayed tail match in shape once normalised, and are not two
+                    // cycles).
+                    cycles++;
+                    const lo2 = Math.max(Math.ceil(this.sampleRate / PITCH.MAX_FREQ), Math.ceil(0.4 * P)), hi2 = Math.floor(0.6 * P);
+                    if (lo2 <= hi2) {
+                        const cs2 = [];
+                        let best2 = lo2;
+                        for (let lag = lo2; lag <= hi2; lag++) { cs2.push(corr(lag, lag)); if (cs2[cs2.length - 1] > cs2[best2 - lo2]) best2 = lag; }
+                        const k2 = best2 - lo2, z0 = cs2[k2 - 1] ?? cs2[k2], z1 = cs2[k2], z2 = cs2[k2 + 1] ?? cs2[k2], den2 = z0 - 2 * z1 + z2;
+                        let h1 = 0, h2 = 0;
+                        for (let i = 0; i < best2; i++) { h1 += audioData[ip + i] ** 2; h2 += audioData[ip + best2 + i] ** 2; }
+                        const alike = h1 > 0 && h2 > 0 && Math.max(h1, h2) / Math.min(h1, h2) <= AMPLITUDE_FACTOR ** 2;
+                        if (alike && z1 >= SUBCYCLE_MATCH * y1) {
+                            calls++;
+                            if (takeSubcycle) P = best2 + (den2 < 0 ? Math.max(-0.5, Math.min(0.5, 0.5 * (z0 - z2) / den2)) : 0);
+                        }
+                    }
+                    p += P;
+                    if (y1 < PERIOD_MATCH_MIN) {
+                        if (marks.length > 1) out.push(marks);
+                        marks = [];
+                    }
+                    marks.push({ pos: p });
                 }
-                p += P;
-                if (y1 < PERIOD_MATCH_MIN) {
-                    if (marks.length > 1) marked.push(marks);
-                    marks = [];
-                }
-                marks.push({ pos: p });
-            }
-            if (marks.length > 1) marked.push(marks);
+                if (marks.length > 1) out.push(marks);
+                return { out, cycles, calls };
+            };
+            // THE CYCLE, NOT TWO OF THEM, AND NOT HALF OF ONE (r326-a, 2026-12-09). A voice whose periods alternate
+            // (T·1.01, T·0.99, ...) is periodic at 2T, and the tracker may read 2T (corrected r(2T) = 1 beats r(T) ≈
+            // 0.93-0.98, which Praat's octave cost does not overturn): there every cycle's sub-cycle qualifies, and the
+            // run is marked at its sub-cycles. A voice with two comparable peaks in a cycle qualifies on some cycles
+            // only, and marking those at the sub-cycle put a mark halfway through the cycle (Ed's voice-lab take
+            // 2026-12-09: 364 of 1350 periods at half the track's period, jitter 0.036 against Praat's 0.029). So the
+            // run is marked at its whole matched cycles unless at least SUBCYCLE_RUN_SHARE of them qualify.
+            const whole = walk(false);
+            marked.push(...(whole.cycles && whole.calls >= SUBCYCLE_RUN_SHARE * whole.cycles ? walk(true).out : whole.out));
         }
         return marked;
     }
