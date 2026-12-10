@@ -1,0 +1,139 @@
+<!-- meta
+{
+  "path": "voice-lab.html",
+  "title": "Voice lab | Hear jitter, shimmer and the rest in your own voice",
+  "description": "Record yourself, then bend your own recording with sliders and hear what each voice reading means: jitter, shimmer, breathiness, pitch, pace and loudness. Everything runs in your browser.",
+  "og_title": "Voice lab",
+  "og_description": "Record yourself, then bend your own recording with sliders and hear what jitter, shimmer and the rest sound like in your own voice.",
+  "header": "header-site",
+  "scripts": ["js/site.js"],
+  "module_scripts": ["js/voice-lab.js"]
+}
+-->
+<main class="ask-main">
+  <div class="wrap">
+
+    <h1>Voice lab</h1>
+    <p class="note voice-lab-back">New to these readings? Start on my <a href="voice.html">Voice page</a>, which measures your voice and explains what each reading means, then come back here to hear them.</p>
+    <p class="lead">Almost nobody can say what jitter or shimmer is. So record yourself, then bend your own recording with a slider and listen: a rough wobble, a crackle, a breathy hiss, in your own voice. Then the number makes sense. It is the same voice-health code as the <a href="voice.html">Voice page</a>, measuring what you hear.</p>
+
+    <div class="note limits privacy">
+      <h2>Your voice stays with you</h2>
+      <p>Everything here runs in your browser. The recording is never uploaded, stored or kept, and closing the page discards it. Nothing is sent to me or to anyone else: there is no sentiment scoring on this page and no server behind it. The only thing your browser downloads is Whisper, which counts your words, and nothing of your voice goes back the other way. If you have questions, email me at <a href="mailto:{{email}}">{{email}}</a>.</p>
+    </div>
+
+    <div class="card accent-teal ask-card voice-card">
+      <label class="voice-invite" for="passage">Read this aloud, or just talk about anything you like. You can go off script whenever you want.</label>
+      <div class="script-field">
+        <textarea id="passage" rows="4">It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness, it was the epoch of belief, it was the epoch of incredulity, it was the season of Light, it was the season of Darkness.</textarea>
+      </div>
+      <p class="note voice-source">Charles Dickens, A Tale of Two Cities (public domain). You can edit it, or ignore it and talk.</p>
+
+      <div class="voice-controls">
+        <button class="btn btn-primary" id="record" type="button" disabled>Start</button>
+        <span class="countdown" id="countdown" aria-label="Time left">0:30</span>
+        <span class="aside">About 20 seconds is right: read the passage once at your normal pace, then press Stop. I need at least 15 seconds, and the recording stops itself at 30.</span>
+      </div>
+
+      <div class="mic-choice" id="mic-choice" hidden>
+        <label for="mic">Microphone</label>
+        <select id="mic"></select>
+      </div>
+
+      <div class="meter" id="meter" hidden>
+        <div class="level" aria-hidden="true"><div class="level-fill" id="level-fill"></div></div>
+        <span class="light" id="speaking">Speaking</span>
+        <span class="warn" id="too-quiet" hidden>Too quiet: move closer or speak up</span>
+        <span class="warn" id="too-loud" hidden>Too loud: move back a little</span>
+      </div>
+
+      <div class="model" id="model" hidden>
+        <progress id="model-bar" max="1" value="0"></progress>
+        <p class="note" id="model-text"></p>
+      </div>
+
+      <p class="status" id="status" role="status" aria-live="polite"></p>
+      <p class="note voice-whisper">For the word rate, I run Whisper base.en, a speech recognition model, in your browser. It starts downloading when you press Start, about 90 MB the first time, and counts your words while you read, a few sentences at a time. When you stop, it waits until every Hear it is ready, so nothing you hear waits for it, and then finishes, within 35 seconds; until then the word rate reads “counting your words…”. Your browser keeps the model for next time, and nothing of your voice.</p>
+    </div>
+
+    <section class="lab" id="lab" data-commit="{{seniorminder_voice_commit}}" hidden>
+      <div class="card lab-player" id="player">
+        <div class="lab-play-buttons">
+          <button class="btn" id="play-original" type="button">Play yours</button>
+          <button class="btn btn-primary" id="play-distorted" type="button">Play changed</button>
+          <button class="btn" id="stop-play" type="button" disabled>Stop</button>
+        </div>
+        <div class="lab-ab" role="group" aria-label="What you are hearing">
+          <span class="lab-ab-label">Now hearing</span>
+          <button class="lab-ab-switch" id="ab" type="button" role="switch" aria-checked="false" disabled>
+            <span class="lab-ab-side" data-side="original">Yours</span>
+            <span class="lab-ab-side" data-side="distorted">Changed</span>
+          </button>
+          <span class="aside">Flip it while it plays: it switches on the spot, at the same word.</span>
+        </div>
+        <label class="lab-whole"><input type="checkbox" id="whole"> Play the whole recording, not just the first phrase</label>
+        <p class="lab-changed"><span id="changed">Changed: nothing yet, everything is as recorded.</span> <button class="btn lab-reset" id="reset" type="button" disabled>Reset all</button></p>
+        <div class="lab-progress" id="render-progress" hidden>
+          <progress id="render-bar" max="1" value="0"></progress>
+          <span class="note" id="render-text">Building the changed version…</span>
+        </div>
+        <p class="note lab-render-status" id="render-status" role="status" aria-live="polite"></p>
+        <progress class="lab-tune-bar" id="tune-bar" max="1" value="0" hidden></progress>
+        <p class="note lab-tuning" id="tuning-status"></p>
+      </div>
+
+      <p class="lab-intro">Every slider starts at your own recording, and says your own reading. Move it, and I measure the changed sound with the same code and put that reading beside the slider, with the change the step makes in small print; until it is measured it says “measuring…”. One slider at a time is the way to learn them: press <strong>Hear it</strong> on one you haven’t moved, and I play your first phrase as you recorded it, then an example step of that slider alone, and say on the card what you heard; the slider stays where it is. Once you’ve moved a slider, <strong>Hear it</strong> plays your phrase and then the version as you’ve set every slider. Moving one never resets the others. Each slider has up to eleven steps, 0 to 10; on some voices a slider stops sooner, and its card says why.</p>
+
+      <div class="lab-sliders" id="sliders"></div>
+
+      <section class="lab-results">
+        <h2>What the measurement reads</h2>
+        <p><strong>As recorded</strong> is your recording, measured once, exactly as the Voice page measures it. <strong>Target</strong> is where the sliders aim each reading, worked out from your recording: it is arithmetic, not a measurement. <strong>Measured</strong> is the same code run again on the sound you hear. When sliders pull on each other, for example added breath making the pitch harder to follow, the measured column shows it as it is.</p>
+        <div class="lab-table-wrap">
+          <table class="voice-watch lab-table" id="table">
+            <thead><tr><th scope="col">Reading</th><th scope="col">As recorded</th><th scope="col">Target</th><th scope="col">Measured</th></tr></thead>
+            <tbody id="table-body"></tbody>
+          </table>
+        </div>
+        <p class="note" id="words-note"></p>
+      </section>
+    </section>
+
+    <section class="voice-why lab-why">
+      <div class="divider"></div>
+      <h2>Every reading, and its slider</h2>
+      <p>Each reading the <a href="voice.html">Voice page</a> shows, and the slider that moves it here, or why there is none. A reading gets a slider only if a 15 second read is enough for SeniorMinder to measure it reliably; average pause and rate variability need longer, so they have none.</p>
+      <table class="voice-watch">
+        <thead>
+          <tr><th scope="col">Reading</th><th scope="col">Slider</th><th scope="col">How</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Speaking rate</th><td data-label="Slider">Word rate</td><td data-label="How">Speeds up or slows down the speech only, never the pauses, because the rate is counted over speaking time.</td></tr>
+          <tr><th scope="row">Average pause</th><td data-label="Slider">None</td><td data-label="How">SeniorMinder only reports it once there are a little over 14 seconds from your first word to your last, and a 15 second read can’t promise that, so there is no slider for it here.</td></tr>
+          <tr><th scope="row">Time spent speaking</th><td data-label="Slider">None of its own</td><td data-label="How">It is speech over speech plus pauses, so Word rate moves it.</td></tr>
+          <tr><th scope="row">Rate variability</th><td data-label="Slider">None</td><td data-label="How">It counts syllables second by second, and SeniorMinder only reports it after about 35 seconds of talking, far more than this read, so there is no slider for it here.</td></tr>
+          <tr><th scope="row">Average pitch</th><td data-label="Slider">Average pitch</td><td data-label="How">Moves every vibration up or down by the same musical interval.</td></tr>
+          <tr><th scope="row">Pitch variation</th><td data-label="Slider">Pitch variation</td><td data-label="How">Flattens or widens your own melody around its middle.</td></tr>
+          <tr><th scope="row">Low end, high end and range of pitch</th><td data-label="Slider">None of their own</td><td data-label="How">They are the edges of the same melody, so Average pitch and Pitch variation move them.</td></tr>
+          <tr><th scope="row">Average loudness</th><td data-label="Slider">Loudness</td><td data-label="How">Turns the whole recording up or down. At the loud end a loud recording can hit the top of what a recording can hold; the Clipping row below then shows it, and the voice-quality readings are left out, just as the Voice page would.</td></tr>
+          <tr><th scope="row">Quiet end and loud end of loudness</th><td data-label="Slider">None of their own</td><td data-label="How">They move with Loudness, decibel for decibel.</td></tr>
+          <tr><th scope="row">Loudness variation and loudness range</th><td data-label="Slider">Loudness variation</td><td data-label="How">Pushes each syllable up or down at random, further at each step.</td></tr>
+          <tr><th scope="row">Harmonics to noise</th><td data-label="Slider">Harmonics to noise</td><td data-label="How">Mixes breath noise into every vibration.</td></tr>
+          <tr><th scope="row">Brightness</th><td data-label="Slider">Brightness</td><td data-label="How">A gentle treble tilt: highs up and lows down, or the reverse. A tilt is a smooth slope across the whole spectrum, so it moves the balance point without moving the resonances that make your vowels: at the full 10 dB, a vowel’s resonance peak moves by under 2 Hz, while the balance point moves by about a quarter.</td></tr>
+          <tr><th scope="row">Jitter</th><td data-label="Slider">Jitter</td><td data-label="How">Makes each vibration a little longer or shorter than the last, at random.</td></tr>
+          <tr><th scope="row">Shimmer</th><td data-label="Slider">Shimmer</td><td data-label="How">Makes each vibration a little stronger or weaker than the last, at random.</td></tr>
+          <tr><th scope="row">Inflection</th><td data-label="Slider">None of its own</td><td data-label="How">It is one score built from pitch variation, harmonics to noise and loudness variation, so those sliders move it.</td></tr>
+          <tr><th scope="row">Clipping and speech above the room</th><td data-label="Slider">None</td><td data-label="How">They describe the recording, not the voice. They are in the table so you can see when a change, such as a lot of extra loudness, would spoil a real recording.</td></tr>
+          <tr><th scope="row">Sentiment</th><td data-label="Slider">None</td><td data-label="How">No slider changes your words, and this page sends nothing anywhere to be scored.</td></tr>
+        </tbody>
+      </table>
+      <h3 class="voice-watch-closely">How the sound is made</h3>
+      <p>I rebuild your recording one vocal fold vibration at a time. SeniorMinder’s pitch tracker already marks where each vibration starts, to measure jitter; I cut the recording into small overlapping pieces at those marks, two vibrations long, and lay them down again closer together or further apart, louder or softer, with breath added, all in one pass. That is a standard technique called pitch-synchronous overlap-add. Where the tracker left a stretch of voicing unmarked, I mark it the same way, by matching each vibration to the one before.</p>
+      <p>Jitter, shimmer, harmonics to noise and loudness variation are tuned to your own recording: for every step, I search for the amount that makes the measurement read your own value plus the step’s, and play that, so the reading beside the slider rises with every step. The step Hear it plays is tuned before anything else, until the measured column shows its target or the number next to it, so its reading is right the first time you hear it; a step you move to before I have got to it jumps the queue; the rest follow, all on your whole recording. Where your voice cannot get there, because the measurement stops finding a pitch under that much breath, stops counting changes as big as that, or loses your quietest syllables and with them a reading it gave your recording, I don’t offer that step or any past it: the slider ends at the last step I can measure, and its card says so. I show loudness variation to a hundredth of a dB here, where the Voice page shows a tenth, because on a voice that already varies a lot the steps move it by only a few hundredths. Jitter goes the other way: I show it to a tenth of a percent here, where the Voice page shows a hundredth. The same settings always make exactly the same sound.</p>
+      <p>The readings describe a voice. They are not a medical test and they do not diagnose anything. For what each one can go with over time, see <a href="voice.html">the Voice page</a>.</p>
+    </section>
+
+    <p class="disclosure">Measurement by SeniorMinder’s voice-health code, commit <span title="{{seniorminder_voice_commit}}">{{seniorminder_voice_commit_short}}</span>.</p>
+
+  </div>
+</main>
