@@ -3,18 +3,23 @@
    SeniorMinder holds every reading to its own evidence floor (vendor/seniorminder/packages/voice/src/ReliabilityFloors.js,
    FLOORS), set for a box that hears short check-in answers: jitter and shimmer need 216 glottal periods, the most
    that 90 % of its live clips with 5 s of speech or more reach. The vendored code stays exactly SeniorMinder's. This
-   site asks for a read of 20 s or more, so it can ask more of these two: the floors the alternating split-half gives
-   on SeniorMinder's 1,369 live-speech clips (even and odd 0.5 s chunks; every pair of halves of a recording with at
-   least this much evidence agrees within ±0.01 jitter and ±0.03 shimmer, 19 of 653 and 10 of 656 recordings above
-   them). A normal 20 s read clears both: the 20 s LibriVox reading in test/fixtures/voice-live has 921 periods, and
-   real-microphone reads on the Voice lab 1,153 (15.8 s of speech) and 1,377 (19.6 s).
+   site asks for a read, so it can ask more of these two.
+
+   Jitter, 431: the floor the alternating split-half gives on SeniorMinder's 1,369 live-speech clips (even and odd
+   0.5 s chunks): every pair of halves of a recording with at least this much evidence agrees within ±0.01 (19 of 653
+   recordings above it).
+
+   Shimmer, 600 (Ed's ruling, 2026-12-10): low enough that every accepted read of 15 s or more reports it. The same
+   split-half asks 813; at 600 one of the 10 recordings above it has halves 0.034 apart (±0.03), at 811 periods. The
+   first 15 s of speech of the reads measured have 639 (the 20 s LibriVox reading in test/fixtures/voice-live, the
+   lowest), 1,071 and 1,070 periods (Ed's two real-microphone lab reads); the whole reads 921, 1,153 and 1,377.
 
    Every measureVoice result the pages show goes through withSiteFloors: the Voice page's worker and the lab's (whose
    tuners and checks read the same results), so the lab and the Voice page never disagree on what is recorded. */
 
 export const SITE_FLOORS = Object.freeze({
   "voiceQuality.jitter": Object.freeze({ evidence: "glottalPeriods", min: 431 }),
-  "voiceQuality.shimmer": Object.freeze({ evidence: "glottalPeriods", min: 813 }),
+  "voiceQuality.shimmer": Object.freeze({ evidence: "glottalPeriods", min: 600 }),
 });
 
 /* measureVoice's result with each site floor applied: a reading whose evidence is under its site floor becomes null

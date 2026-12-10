@@ -551,9 +551,9 @@ test("(g) a second peak in one cycle of every six, as on Ed's real microphone, i
 
 /* ---------- the site's own jitter and shimmer floors (voice-site-floors.js) ---------- */
 
-test("(h) the site floors are 431 and 813 glottal periods, above SeniorMinder's own, which stay as vendored", () => {
+test("(h) the site floors are 431 and 600 glottal periods, above SeniorMinder's own, which stay as vendored", () => {
   assert.deepEqual(Object.fromEntries(Object.entries(SITE_FLOORS).map(([m, f]) => [m, [f.evidence, f.min]])),
-    { "voiceQuality.jitter": ["glottalPeriods", 431], "voiceQuality.shimmer": ["glottalPeriods", 813] });
+    { "voiceQuality.jitter": ["glottalPeriods", 431], "voiceQuality.shimmer": ["glottalPeriods", 600] });
   for (const [m, f] of Object.entries(SITE_FLOORS)) {
     assert.equal(lab.FLOORS[m].evidence, f.evidence, m);
     assert.ok(lab.FLOORS[m].min < f.min, `${m}: SeniorMinder's ${lab.FLOORS[m].min} is under the site's ${f.min}`);
@@ -570,18 +570,27 @@ test("(h) the 20 s reading reports jitter and shimmer under the site floors", (t
   }
 });
 
+test("(h) the first 15 s of the reading's speech reports shimmer under the site floor", (tc) => {
+  const start = measureVoiceVendored(reading, {}).metrics.speechStart;
+  const cut = reading.subarray(0, Math.min(reading.length, Math.round((start + 15 + 0.3) * 16000)));
+  const out = measureVoice(cut, {});
+  tc.diagnostic(`first 15 s of speech: ${out.evidence.glottalPeriods} glottal periods`);
+  assert.ok(Number.isFinite(read(out, "voiceQuality.shimmer")), "shimmer is reported");
+  assert.ok(out.evidence.glottalPeriods >= SITE_FLOORS["voiceQuality.shimmer"].min);
+});
+
 test("(h) under a site floor the reading is null with a floored entry in measureVoice's shape; between the two floors only shimmer is", () => {
   const base = measureVoiceVendored(reading, {});
   const at = (n) => withSiteFloors({ ...base, evidence: { ...base.evidence, glottalPeriods: n } });
   const mid = at(500);
   assert.ok(Number.isFinite(mid.metrics.voiceQuality.jitter), "jitter at 500 periods");
   assert.equal(mid.metrics.voiceQuality.shimmer, null, "shimmer at 500 periods");
-  assert.deepEqual(mid.floored.filter((f) => f.metric.startsWith("voiceQuality.")), [{ metric: "voiceQuality.shimmer", evidence: "glottalPeriods", have: 500, need: 813 }]);
+  assert.deepEqual(mid.floored.filter((f) => f.metric.startsWith("voiceQuality.")), [{ metric: "voiceQuality.shimmer", evidence: "glottalPeriods", have: 500, need: 600 }]);
   const low = at(300);
   assert.equal(low.metrics.voiceQuality.jitter, null);
   assert.deepEqual(low.floored.find((f) => f.metric === "voiceQuality.jitter"), { metric: "voiceQuality.jitter", evidence: "glottalPeriods", have: 300, need: 431 });
   assert.ok(Number.isFinite(base.metrics.voiceQuality.shimmer), "the result passed in is not changed");
-  const full = { ...base, evidence: { ...base.evidence, glottalPeriods: 813 } };
+  const full = { ...base, evidence: { ...base.evidence, glottalPeriods: 600 } };
   assert.equal(withSiteFloors(full), full, "at both floors the result is returned as it is");
 });
 
