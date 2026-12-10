@@ -57,8 +57,11 @@ const { buildVoiceLab } = await import(pathToFileURL(path.join(SITE, "scripts", 
 mkdirSync(path.join(dir, "vendor"));
 await buildVoiceBrowser({ out: path.join(dir, "vendor", "voice-health-browser.js") });
 await buildVoiceLab({ out: path.join(dir, "vendor", "voice-lab-analysis.js") });
-for (const name of ["voice-lab-capture.js", "voice-lab-engine.js", "voice-lab-prepare.js", "voice-lab-worker.js", "voice-lab-words.js", "voice-logic.js", "voice-whisper-worker.js"]) copyFileSync(path.join(SITE, "src", "js", name), path.join(dir, name));
-const { measureVoice } = await import(pathToFileURL(path.join(dir, "vendor", "voice-health-browser.js")).href);
+for (const name of ["voice-lab-capture.js", "voice-lab-engine.js", "voice-lab-prepare.js", "voice-lab-worker.js", "voice-lab-words.js", "voice-logic.js", "voice-site-floors.js", "voice-whisper-worker.js"]) copyFileSync(path.join(SITE, "src", "js", name), path.join(dir, name));
+const { measureVoice: measureVoiceVendored } = await import(pathToFileURL(path.join(dir, "vendor", "voice-health-browser.js")).href);
+// As the pages measure: SeniorMinder's measurement with the site's own jitter and shimmer floors on top.
+const { SITE_FLOORS, withSiteFloors, withSiteMeasure } = await import(pathToFileURL(path.join(dir, "voice-site-floors.js")).href);
+const measureVoice = withSiteMeasure(measureVoiceVendored);
 const lab = await import(pathToFileURL(path.join(dir, "vendor", "voice-lab-analysis.js")).href);
 const tools = { ...lab, measureVoice };
 const { wordsIn } = lab;
@@ -544,6 +547,42 @@ test("(g) a second peak in one cycle of every six, as on Ed's real microphone, i
   assert.equal(an.ok, true, `refused: ${an.reason} (agreement ${an.gate && an.gate.agreement})`);
   assert.equal(an.gate.disagreeing.half, 0, `${an.gate.disagreeing.half} of ${an.gate.periods} periods at half the track's`);
   assert.ok(an.gate.agreement >= 0.99, `agreement ${an.gate.agreement}`);
+});
+
+/* ---------- the site's own jitter and shimmer floors (voice-site-floors.js) ---------- */
+
+test("(h) the site floors are 431 and 813 glottal periods, above SeniorMinder's own, which stay as vendored", () => {
+  assert.deepEqual(Object.fromEntries(Object.entries(SITE_FLOORS).map(([m, f]) => [m, [f.evidence, f.min]])),
+    { "voiceQuality.jitter": ["glottalPeriods", 431], "voiceQuality.shimmer": ["glottalPeriods", 813] });
+  for (const [m, f] of Object.entries(SITE_FLOORS)) {
+    assert.equal(lab.FLOORS[m].evidence, f.evidence, m);
+    assert.ok(lab.FLOORS[m].min < f.min, `${m}: SeniorMinder's ${lab.FLOORS[m].min} is under the site's ${f.min}`);
+  }
+});
+
+test("(h) the 20 s reading reports jitter and shimmer under the site floors", (tc) => {
+  const raw = measureVoiceVendored(reading, {});
+  tc.diagnostic(`the reading: ${raw.evidence.glottalPeriods} glottal periods`);
+  const out = measureVoice(reading, {});
+  for (const m of Object.keys(SITE_FLOORS)) {
+    assert.ok(Number.isFinite(read(out, m)), `${m} is reported`);
+    assert.ok(!out.floored.some((f) => f.metric === m), `${m} is not floored`);
+  }
+});
+
+test("(h) under a site floor the reading is null with a floored entry in measureVoice's shape; between the two floors only shimmer is", () => {
+  const base = measureVoiceVendored(reading, {});
+  const at = (n) => withSiteFloors({ ...base, evidence: { ...base.evidence, glottalPeriods: n } });
+  const mid = at(500);
+  assert.ok(Number.isFinite(mid.metrics.voiceQuality.jitter), "jitter at 500 periods");
+  assert.equal(mid.metrics.voiceQuality.shimmer, null, "shimmer at 500 periods");
+  assert.deepEqual(mid.floored.filter((f) => f.metric.startsWith("voiceQuality.")), [{ metric: "voiceQuality.shimmer", evidence: "glottalPeriods", have: 500, need: 813 }]);
+  const low = at(300);
+  assert.equal(low.metrics.voiceQuality.jitter, null);
+  assert.deepEqual(low.floored.find((f) => f.metric === "voiceQuality.jitter"), { metric: "voiceQuality.jitter", evidence: "glottalPeriods", have: 300, need: 431 });
+  assert.ok(Number.isFinite(base.metrics.voiceQuality.shimmer), "the result passed in is not changed");
+  const full = { ...base, evidence: { ...base.evidence, glottalPeriods: 813 } };
+  assert.equal(withSiteFloors(full), full, "at both floors the result is returned as it is");
 });
 
 /* ---------- a card's Reset ---------- */

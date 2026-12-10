@@ -7,10 +7,14 @@
    (the pitch track, period marks, pauses, syllables, floors) is vendor/voice-lab-analysis.js, built from the same
    vendored SeniorMinder source. */
 
-import { measureVoice } from "./vendor/voice-health-browser.js";
+import { measureVoice as measureVoiceVendored } from "./vendor/voice-health-browser.js";
+import { withSiteMeasure } from "./voice-site-floors.js";
 import * as lab from "./vendor/voice-lab-analysis.js";
 import { analyze, createSpreadTuner, createTuner, lostReadings, render, settingsOf, sliderByKey, solveHear, stepSettings, volumeStdOf } from "./voice-lab-engine.js";
 
+/* The Voice page's measurement, site floors included (voice-site-floors.js), for the recording, every render and
+   every tuner check alike. */
+const measureVoice = withSiteMeasure(measureVoiceVendored);
 const tools = { ...lab, measureVoice };
 let pcm = null;
 let analysis = null;
