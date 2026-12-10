@@ -1248,7 +1248,9 @@ export function spreadTargetOf(analysis, recorded, stated) {
    number next to it), and result() makes the displayed reading rise at every step. */
 export const SPREAD_TOLERANCE = 0.004;
 export const SPREAD_DIGITS = 2;
-const SPREAD_REACH = 0.05;   // a step whose closest reading misses its target by more is past the metric's reach
+// A step is within the metric's reach when its closest reading, as the card shows it, is within one displayed step of
+// its target (hearClose, the rule every tuned slider's example is held to). It was 0.05 dB, which let a step 0.02 dB
+// short be offered: after SeniorMinder r326-a moved the marks, the reading fixture's top stop read 6.13 for 6.15.
 const SPREAD_STEPS = 12;
 const SPREAD_MAX = 30;
 export function createSpreadTuner(pcm, analysis, tools, { guess, recorded = null } = {}) {
@@ -1292,7 +1294,7 @@ export function createSpreadTuner(pcm, analysis, tools, { guess, recorded = null
       x = next ?? (hi && hi.y !== null ? lo.x + ((want - lo.y) * (hi.x - lo.x)) / (hi.y - lo.y) : (lo.x + (hi ? hi.x : x * 2)) / 2);
       if (hi && hi.x - lo.x < 1e-4) break;
     }
-    if (best) { scales[stop] = best.x; reached[stop] = best.y; reachable[stop] = Math.abs(best.y - want) <= SPREAD_REACH; solved[stop] = true; }
+    if (best) { scales[stop] = best.x; reached[stop] = best.y; reachable[stop] = hearClose("gainVar", best.y, want); solved[stop] = true; }
     return { scale: scales[stop], reached: reached[stop], reachable: reachable[stop] };
   }
   const shown = (y) => roundTo(y, SPREAD_DIGITS);
@@ -1310,7 +1312,7 @@ export function createSpreadTuner(pcm, analysis, tools, { guess, recorded = null
         const want = spreadTargetOf(analysis, own, stopValue(slider, q));
         const up = seen.filter((p) => p.y !== null && shown(p.y) > shown(below) && p.x >= scales[q - 1]);
         const pick = up.sort((p, r) => Math.abs(p.y - want) - Math.abs(r.y - want))[0];
-        if (pick) { scales[q] = pick.x; reached[q] = pick.y; reachable[q] = reachable[q] && Math.abs(pick.y - want) <= SPREAD_REACH; }
+        if (pick) { scales[q] = pick.x; reached[q] = pick.y; reachable[q] = reachable[q] && hearClose("gainVar", pick.y, want); }
         else {
           const top = seen.filter((p) => p.y !== null && p.x >= scales[q - 1]).sort((p, r) => r.y - p.y)[0];
           if (top) { scales[q] = top.x; reached[q] = top.y; } else { scales[q] = scales[q - 1]; reached[q] = reached[q - 1]; }
