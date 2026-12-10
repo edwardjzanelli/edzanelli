@@ -18,6 +18,8 @@
 //                        (title, description, path). seniorminder_voice_commit and its _short form come from
 //                        vendor/seniorminder/VENDORED.json. og_title and og_description fall back to title and
 //                        description; og_image falls back to assets/og-image.jpg.
+//                        og_image may also be an absolute URL; {{og_image_url}} is it made absolute.
+//   {{head}}             the partial named by the page's "head" field (extra <head> tags); nothing when it has none
 //   {{header}}           the partial named by the page's "header" field
 //   {{footer}}           the partial named by the page's "footer" field; partials/footer.html when it has none
 //   {{content}}          the page body
@@ -26,6 +28,11 @@
 //   {{current:name}}     ' aria-current="page"' when the page's "current" field equals name
 //   {{on:name:A|B}}      A when the page's "current" field equals name, else B (no | or } in either): the menu's one
 //                        voice item is "Voice Lab" on the Voice page and "Voice" everywhere else
+//
+// Media manifest: a page whose metadata has "media": "name.json" reads src/data/name.json ({ base, carfax, items },
+// written by tools/viper-media.mjs). Its first item is the hero, and og_image defaults to the hero's absolute URL.
+// The page gets {{media_json}} (the manifest, safe inside <script type="application/json">), {{hero_url}},
+// {{hero_thumb_url}}, {{hero_width}}, {{hero_height}} and {{carfax_url}}. src/data is not copied to website/.
 
 import { readFileSync, writeFileSync, mkdirSync, readdirSync, cpSync, rmSync, existsSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -51,6 +58,31 @@ function expand(text, meta) {
     .replace(/\{\{on:([\w-]+):([^|}]*)\|([^}]*)\}\}/g, (_, name, a, b) => (meta.current === name ? a : b));
 }
 
+// The fields a "media" page gets from its manifest (see the header). Throws on a manifest the page cannot use.
+function mediaFields(pageFile, name) {
+  const file = join(src, "data", name);
+  if (!existsSync(file)) throw new Error(`${pageFile}: media manifest src/data/${name} not found`);
+  const m = JSON.parse(read(file));
+  if (typeof m.base !== "string" || !/^https:\/\/.+\/$/.test(m.base)) throw new Error(`${name}: "base" must be an https URL ending in /`);
+  if (!Array.isArray(m.items) || !m.items.length) throw new Error(`${name}: "items" is empty`);
+  m.items.forEach((it, i) => {
+    const need = it.type === "video" ? ["id", "full", "thumb", "poster"] : it.type === "photo" ? ["id", "full", "thumb"] : null;
+    if (!need) throw new Error(`${name}: item ${i} has type ${JSON.stringify(it.type)}, not photo or video`);
+    for (const k of need) if (typeof it[k] !== "string" || !it[k]) throw new Error(`${name}: item ${i} (${it.id}) has no ${k}`);
+  });
+  const hero = m.items[0];
+  const json = JSON.stringify({ base: m.base, carfax: m.carfax ?? null, items: m.items })
+    .replace(/</g, "\\" + "u003c");
+  return {
+    media_json: json,
+    hero_url: m.base + (hero.type === "video" ? hero.poster : hero.full),
+    hero_thumb_url: m.base + hero.thumb,
+    hero_width: String(hero.width ?? ""),
+    hero_height: String(hero.height ?? ""),
+    carfax_url: m.carfax ? m.base + m.carfax : "",
+  };
+}
+
 const outFile = (path) => (path === "" ? "index.html" : path.endsWith(".html") ? path : `${path}/index.html`);
 
 function render(pageFile) {
@@ -67,6 +99,11 @@ function render(pageFile) {
     footer: "footer",
     ...page,
   };
+  if (page.media) {
+    Object.assign(meta, mediaFields(pageFile, page.media));
+    if (!("og_image" in page)) meta.og_image = meta.hero_url;
+  }
+  meta.og_image_url = /^https?:\/\//.test(meta.og_image) ? meta.og_image : `${meta.domain}/${meta.og_image}`;
   const content = raw.slice(m[0].length).trimEnd();
 
   const scripts = [
@@ -75,6 +112,7 @@ function render(pageFile) {
   ].join("\n");
 
   let html = read(join(src, "layout.html"))
+    .replace(/^[ \t]*\{\{head\}\}\n/m, (line) => (meta.head ? line.replace("{{head}}", expand(partial(meta.head), meta)) : ""))
     .replace("{{header}}", expand(partial(meta.header), meta))
     .replace("{{content}}", expand(content, meta))
     .replace("{{footer}}", expand(partial(meta.footer), meta))
