@@ -13,7 +13,7 @@
   },
   "llms": {
     "openai": {
-      "llm_configuration_id": "675b288c-9979-4c26-8965-a0080b66289d"
+      "llm_configuration_id": "4625e458-246b-4a1c-a37d-37faec5e282b"
     },
     "claude": {
       "llm_configuration_id": "29022f7a-2c5f-4635-8e7b-7f6576a501d8"
