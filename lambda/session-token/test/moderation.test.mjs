@@ -18,7 +18,8 @@ process.env.ALLOWED_ORIGINS = "https://edzanelli.com";
 delete process.env.SANDBOX;
 
 const POLICY = readFileSync(new URL("../moderation-policy.txt", import.meta.url), "utf8");
-const { handler } = await import("../index.mjs");
+const { handler, chatCompletionBody, OPENAI_MODEL, refusalMessage } = await import("../index.mjs");
+const SOURCE = readFileSync(new URL("../index.mjs", import.meta.url), "utf8");
 
 const REFUSAL_502 = "I can't check that script right now. Please try again in a moment.";
 
@@ -64,9 +65,12 @@ test("an allowed script is minted, and the script went out under the policy file
 
   assert.equal(calls.moderation.length, 1);
   const sent = calls.moderation[0];
-  assert.equal(sent.model, "gpt-4o-mini");
+  assert.equal(sent.model, "gpt-6-luna");
   assert.equal(sent.temperature, 0);
+  assert.equal(sent.reasoning_effort, "none", "gpt-6 accepts temperature 0 only with reasoning_effort none");
   assert.deepEqual(sent.response_format, { type: "json_object" });
+  assert.deepEqual(Object.keys(sent).sort(), ["messages", "model", "reasoning_effort", "response_format", "temperature"],
+    "no token budget, as before: the verdict is a few words");
   assert.deepEqual(sent.messages, [
     { role: "system", content: POLICY },
     { role: "user", content: script },
@@ -229,3 +233,32 @@ test("an over-length script is refused before any moderation call", async () => 
   assert.equal(calls.moderation.length, 0);
   assert.equal(calls.token.length, 0);
 });
+
+/* The model and the request shape. gpt-4o-mini leaves the OpenAI API on 2027-01-14; a moderation call naming it
+   would then fail, and moderation fails closed, so the Read page would refuse every script. */
+
+test("the Lambda names one OpenAI model, once, and it is gpt-6-luna", () => {
+  assert.equal(OPENAI_MODEL, "gpt-6-luna");
+  const literals = SOURCE.match(/["'`]gpt-[^"'`]*["'`]/g) ?? [];
+  assert.deepEqual(literals, ['"gpt-6-luna"'], "every other use goes through OPENAI_MODEL");
+});
+
+test("chatCompletionBody: the gpt-6 generation's parameter names, and the old body for any other model", () => {
+  const messages = [{ role: "user", content: "x" }];
+  assert.deepEqual(chatCompletionBody("gpt-6-luna", { messages, maxTokens: 100, temperature: 0 }),
+    { model: "gpt-6-luna", max_completion_tokens: 100, reasoning_effort: "none", temperature: 0, messages });
+  assert.deepEqual(chatCompletionBody("gpt-6-luna", { messages, temperature: 0, responseFormat: { type: "json_object" } }),
+    { model: "gpt-6-luna", reasoning_effort: "none", temperature: 0, response_format: { type: "json_object" }, messages });
+  // Any model outside the gpt-6 generation (the outgoing one, for the comparison script only): the old body exactly.
+  assert.deepEqual(chatCompletionBody("another-model", { messages, maxTokens: 100, temperature: 0 }),
+    { model: "another-model", max_tokens: 100, temperature: 0, messages });
+  assert.equal("reasoning_effort" in chatCompletionBody("gpt-60", { messages }), false, "gpt-60 is not the gpt-6 generation");
+  // No temperature asked for: none sent.
+  assert.equal("temperature" in chatCompletionBody("gpt-6-luna", { messages }), false);
+});
+
+test("the refusal the avatar speaks is built in one place", () => {
+  assert.equal(refusalMessage("overly profane"), "I'm sorry, but I'm unable to say that because it is overly profane.");
+  assert.equal((SOURCE.match(/unable to say that because it is/g) ?? []).length, 1);
+});
+

@@ -40,17 +40,45 @@ import { readFileSync } from "node:fs";
 const CONFIG = JSON.parse(readFileSync(new URL("./config.json", import.meta.url)));
 const TOKEN_URL = "https://api.liveavatar.com/v1/sessions/token";
 
+/* The one OpenAI model name in this function. Moderation sends it; the sentiment action sends the model
+   sentiment-request.json carries, which the sync reads from SeniorMinder's own one constant (OPENAI_MODEL in
+   LLMService.js) and which the tests hold equal to this.
+
+   gpt-6-luna since 2026-12-21: OpenAI removes the gpt-4o and gpt-4.1 families from the API on 2027-01-14, and a
+   request naming one is then an error. Moderation fails closed, so on that day every Read script would have been
+   turned away. scripts/moderation-compare.mjs measured gpt-6-luna against the outgoing model through moderate()
+   below, on every policy case, before the move. */
+export const OPENAI_MODEL = "gpt-6-luna";
+
+/* The /v1/chat/completions body, the one place its shape is decided; SeniorMinder's chatCompletionBody, restated.
+   The gpt-6 generation refuses max_tokens (it reads max_completion_tokens) and refuses any temperature but the
+   default unless reasoning_effort is "none" (SeniorMinder llm-luna-a, measured live 2026-12-21). "none" also keeps
+   a small budget for the reply rather than for reasoning. Any other model is sent the body it always was, which is
+   what lets the comparison script put the same call to the outgoing model. */
+const GPT6_GENERATION_RE = /^gpt-6(?:-|$)/;
+export function chatCompletionBody(model, { messages, maxTokens, temperature, responseFormat } = {}) {
+  const gpt6 = GPT6_GENERATION_RE.test(String(model ?? ""));
+  return {
+    model,
+    ...(maxTokens === undefined ? {} : gpt6 ? { max_completion_tokens: maxTokens } : { max_tokens: maxTokens }),
+    ...(gpt6 ? { reasoning_effort: "none" } : {}),
+    ...(Number.isFinite(temperature) ? { temperature } : {}),
+    ...(responseFormat ? { response_format: responseFormat } : {}),
+    messages,
+  };
+}
+
 // Read at cold start so the policy is a versioned file in the repo rather than a string in here.
 const POLICY = readFileSync(new URL("./moderation-policy.txt", import.meta.url), "utf8");
 const MODERATION_URL = "https://api.openai.com/v1/chat/completions";
-const MODERATION_MODEL = "gpt-4o-mini";
 const MODERATION_TIMEOUT_MS = 10000;
 const MODERATION_UNAVAILABLE = "I can't check that script right now. Please try again in a moment.";
 
 // Asks the policy whether this script may be read aloud. Returns { allowed: true },
 // { allowed: false, reason } or { failed: true }. Anything unexpected is a failure, not an
-// allowance: the caller mints nothing unless the answer is a clear yes.
-async function moderate(script) {
+// allowance: the caller mints nothing unless the answer is a clear yes. `model` is for
+// scripts/moderation-compare.mjs only; the handler always sends OPENAI_MODEL.
+export async function moderate(script, model = OPENAI_MODEL) {
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) {
     console.error("OPENAI_API_KEY is not set; read mode cannot moderate and will refuse everything");
@@ -62,15 +90,14 @@ async function moderate(script) {
     res = await fetch(MODERATION_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: MODERATION_MODEL,
+      body: JSON.stringify(chatCompletionBody(model, {
         temperature: 0,
-        response_format: { type: "json_object" },
+        responseFormat: { type: "json_object" },
         messages: [
           { role: "system", content: POLICY },
           { role: "user", content: script },
         ],
-      }),
+      })),
       signal: AbortSignal.timeout(MODERATION_TIMEOUT_MS),
     });
     text = await res.text();
@@ -105,8 +132,9 @@ async function moderate(script) {
    prompt SeniorMinder's SentimentAnalyzer sends, with {{transcript}} where it puts the trimmed transcript) and
    sentiment-request.json (the model, max_tokens, temperature and the fewest words it scores), both read out of the
    vendored SentimentAnalyzer at the commit in vendor/seniorminder/VENDORED.json. The request has the shape
-   SeniorMinder's OpenAIProvider.generateCompletion sends: model, max_tokens, the analyzer's temperature (0) and the
-   prompt as the one user message, with no system message. The parse is the analyzer's own line: strip ```json fences, trim, JSON.parse.
+   SeniorMinder's OpenAIProvider.generateCompletion sends, through chatCompletionBody as SeniorMinder's does: model,
+   the max_tokens budget (max_completion_tokens on gpt-6, with reasoning_effort "none"), the analyzer's temperature
+   (0) and the prompt as the one user message, with no system message. The parse is the analyzer's own line: strip ```json fences, trim, JSON.parse.
 
    The transcript is never logged: a log line carries its length and the outcome, nothing else. Nothing is stored. */
 const SENTIMENT_PROMPT = readFileSync(new URL("./sentiment-prompt.txt", import.meta.url), "utf8");
@@ -152,12 +180,11 @@ async function scoreSentiment(transcript) {
     res = await fetch(SENTIMENT_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${apiKey}`, "content-type": "application/json" },
-      body: JSON.stringify({
-        model: SENTIMENT_REQUEST.model,
-        max_tokens: SENTIMENT_REQUEST.max_tokens,
-        ...(Number.isFinite(SENTIMENT_REQUEST.temperature) ? { temperature: SENTIMENT_REQUEST.temperature } : {}),
+      body: JSON.stringify(chatCompletionBody(SENTIMENT_REQUEST.model, {
+        maxTokens: SENTIMENT_REQUEST.max_tokens,
+        temperature: SENTIMENT_REQUEST.temperature,
         messages: [{ role: "user", content: sentimentPrompt(transcript) }],
-      }),
+      })),
       signal: AbortSignal.timeout(SENTIMENT_TIMEOUT_MS),
     });
     if (!res.ok) return failed(`OpenAI status ${res.status}`);
@@ -179,6 +206,9 @@ async function scoreSentiment(transcript) {
   outcome("scored");
   return json(200, scores);
 }
+
+// What the avatar says in place of a refused script, in its own voice.
+export const refusalMessage = (reason) => `I'm sorry, but I'm unable to say that because it is ${reason}.`;
 
 const json = (statusCode, body) => ({
   statusCode,
@@ -265,7 +295,7 @@ export const handler = async (event) => {
     if (verdict.failed) return json(502, { error: MODERATION_UNAVAILABLE });
     if (!verdict.allowed) {
       console.log(`refused a script: ${verdict.reason}`);
-      refusal = `I'm sorry, but I'm unable to say that because it is ${verdict.reason}.`;
+      refusal = refusalMessage(verdict.reason);
     }
   }
 

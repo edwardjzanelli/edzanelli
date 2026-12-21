@@ -103,9 +103,12 @@ Going live: `aws lambda update-function-configuration --function-name askEdSessi
 `aws lambda delete-function-url-config --function-name askEdSessionToken`. The page then shows the unavailable state; nothing else breaks.
 
 ## Moderation (read mode only)
-Before a read token is minted, the script is sent to OpenAI (`gpt-4o-mini`, `temperature` 0, a
-JSON-object response) with `moderation-policy.txt` as the system message and the script as the user
-message. The answer is `{"allowed": true}` or `{"allowed": false, "reason": "<phrase>"}`, and the
+Before a read token is minted, the script is sent to OpenAI (`OPENAI_MODEL` in `index.mjs`, `gpt-6-luna`
+since 2026-12-21; `temperature` 0 with `reasoning_effort` "none", a JSON-object response) with
+`moderation-policy.txt` as the system message and the script as the user message. Every OpenAI request body
+is built by `chatCompletionBody` in `index.mjs`, which sends the gpt-6 generation's parameter names.
+`node scripts/moderation-compare.mjs` puts every policy case to the new and the outgoing model through
+`moderate()` itself. The answer is `{"allowed": true}` or `{"allowed": false, "reason": "<phrase>"}`, and the
 reason completes the sentence the visitor sees.
 
 - Refused: `200` with a token, `refused: true`, and `message` set to
