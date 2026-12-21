@@ -1,0 +1,22 @@
+/* The two avatar pages' LiveAvatarSession configs, and what a failed start says. Pure: no SDK, no DOM, so the
+   tests import it as it is shipped. SDK @heygen/liveavatar-web-sdk 0.0.23 (pinned exactly in package.json).
+
+   voiceChat is an object on 0.0.23; the boolean form is deprecated. A plain `false` no longer keeps the
+   microphone shut: the SDK reads `voiceChat?.autoStart`, which is undefined on a boolean, and starts voice chat.
+   The Read page must never ask for the microphone, so it says so the way 0.0.23 reads it. */
+
+// Ask: voice chat starts when the session connects, microphone on and unmuted (0.0.23's default for {}).
+// If the visitor leaves the permission prompt open, start() stops waiting after 10 s and connects without it.
+export const ASK_SESSION_CONFIG = { voiceChat: {} };
+
+// Read: the avatar only speaks. autoStart false is what stops the SDK opening the microphone at all.
+export const READ_SESSION_CONFIG = { voiceChat: { autoStart: false } };
+
+/* The text of a failed start, for a page's status line. A start fails when the token Lambda refuses or cannot be
+   reached, when LiveAvatar refuses the session, or, on 0.0.23, when the session ends while start() is still
+   waiting on the microphone (start() then rejects). Only the Lambda's own messages are written for visitors, so
+   only those are shown; anything else (an SDK or network error) leaves just the page's own line, never the raw
+   error text. The error itself goes to the console. */
+export function serverMessage(err) {
+  return err && err.fromServer && typeof err.message === "string" ? err.message.trim() : "";
+}

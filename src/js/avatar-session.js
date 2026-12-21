@@ -43,7 +43,7 @@ export async function fetchToken(request, tokenUrl = TOKEN_URL) {
    options:
      video            the <video> the stream attaches to
      request          () => the token request body for this start
-     sessionConfig    second argument to new LiveAvatarSession (e.g. { voiceChat: true })
+     sessionConfig    second argument to new LiveAvatarSession (avatar-config.js holds both pages')
      tokenUrl         override for the Lambda URL
 
    callbacks (all optional):
@@ -57,7 +57,9 @@ export async function fetchToken(request, tokenUrl = TOKEN_URL) {
                                          before the avatar's tracks exist. Use onStreamReady for that.
      onStreamReady()                     both the audio and the video track have arrived
      onSessionState(state)               every SESSION_STATE_CHANGED, for logging
-     onStartFailed(err)                  the start did not happen; the controller writes the status
+     onStartFailed(err)                  the start did not happen, or start() rejected; the controller
+                                         writes the status. By then the session is released, busy is
+                                         false and onState has reported it, so the page's button is back.
      onDisconnected(reason, message)     the session dropped on its own
      onUserSpeakStarted() / onUserSpeakEnded()
      onSpeakStarted() / onSpeakEnded()   the avatar's speech, server-side timing
@@ -177,6 +179,11 @@ export function createAvatarSession(options) {
       startPromise = null;
       // stream_ready attaches the video; state CONNECTED flips the controls.
     } catch (err) {
+      /* A failed connect, whatever failed: the token call, LiveAvatar's session start, or (SDK 0.0.23, new since
+         our previous pin) a start() that rejects because the session ended or was stopped while it waited on the
+         microphone.
+         SESSION_DISCONNECTED may already have run for this session; either way the page gets its normal
+         failure state with the button released, and the error goes to the console, not the page. */
       console.error("start failed", err);
       session = null;
       startPromise = null;
@@ -194,7 +201,10 @@ export function createAvatarSession(options) {
     speaking = false;
     emit(true);
     onStatus(reason || "Ending");
-    // The SDK ignores stop() while start() is still running; wait for it first.
+    /* Wait for an in-flight start() first. The queue already runs this after start() has settled, so this is a
+       guard rather than a path. On SDK 0.0.23 stop() does end a start() that is waiting on the microphone (that
+       start() rejects), but before that point (the token and room connect) it is still ignored, so stopping
+       early would leave the session running. */
     if (startPromise) { try { await startPromise; } catch { /* start already reported */ } startPromise = null; }
     try { await s.stop(); } catch (err) { console.warn("stop error", err); }
     detach();

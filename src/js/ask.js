@@ -4,6 +4,7 @@
    Any selector change while live restarts the session with the new settings. */
 
 import { createAvatarSession } from "./avatar-session.js";
+import { ASK_SESSION_CONFIG, serverMessage } from "./avatar-config.js";
 
 const LLM_LABELS = { openai: "OpenAI", claude: "Claude", gemini: "Gemini" };
 
@@ -73,7 +74,7 @@ function describe(sel) {
 
 const avatar = createAvatarSession({
   video: el.video,
-  sessionConfig: { voiceChat: true },
+  sessionConfig: ASK_SESSION_CONFIG,
   request: selection,
   onState: setControls,
   onStatus: setStatus,
@@ -82,7 +83,8 @@ const avatar = createAvatarSession({
     addDivider("New conversation: " + describe(sel));
   },
   onConnected: () => setStatus("Listening. Speak, or type below."),
-  onStartFailed: (err) => setStatus("The demo is unavailable right now. " + (err.message || "")),
+  // The Lambda's messages are written for visitors; any other error stays in the console.
+  onStartFailed: (err) => setStatus(["The demo is unavailable right now.", serverMessage(err)].filter(Boolean).join(" ")),
   onUserSpeakStarted: () => setStatus("Hearing you"),
   onUserSpeakEnded: () => setStatus("Thinking"),
   onSpeakStarted: () => setStatus("Speaking (" + currentLlm + ")"),
