@@ -20,8 +20,11 @@ if (!key) { console.error("LIVEAVATAR_API_KEY is not set"); process.exit(1); }
 // secret_type is OPENAI_API_KEY for all three: the key is sent as a bearer token to base_url, so the
 // vendor does not matter, and the API has no Anthropic type (accepted values are OPENAI_API_KEY,
 // ELEVENLABS_API_KEY, GEMINI_API_KEY, FISH_API_KEY, CARTESIA_API_KEY).
+// OpenAI: gpt-6-luna from 2026-12-21, the replacement OpenAI names for the models it removes on 2027-01-14. The
+// configuration this script made before then is still in LiveAvatar under the old model until it is made again
+// and its id pasted into config.json; try it in a dashboard session first (README, setup step 4).
 const VENDORS = [
-  { id: "openai", name: "Ask Ed OpenAI", env: "OPENAI_API_KEY",    model: "gpt-4o-mini",      base_url: "https://api.openai.com/v1" },
+  { id: "openai", name: "Ask Ed OpenAI", env: "OPENAI_API_KEY",    model: "gpt-6-luna",       base_url: "https://api.openai.com/v1" },
   { id: "claude", name: "Ask Ed Claude", env: "ANTHROPIC_API_KEY", model: "claude-sonnet-4-6", base_url: "https://api.anthropic.com/v1" },
   { id: "gemini", name: "Ask Ed Gemini", env: "GEMINI_API_KEY",    model: "gemini-3.5-flash-lite", base_url: "https://generativelanguage.googleapis.com/v1beta/openai" },
 ];
