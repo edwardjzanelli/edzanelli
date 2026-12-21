@@ -117,6 +117,10 @@ export function answerUnits(mc, audioData, span, speech, { words = null, wordTim
     // rate: this answer's word groups (its timed words, never across its pauses); no timed words, no groups
     const pauseClip = pz ? pz.intervals.map(([a, b]) => [origin + a, origin + b]) : [];
     const wordGroups = Array.isArray(wordTimings) ? wordGroupRates(wordTimings, pauseClip) : null;
+    // rate windows: the 1 s windows speech_rate_variability_windowed reads for this answer (speechRateWindows, the same
+    // windows calculateCadenceMetrics reads), so the day can pool the windowed variability (r326-a, Ed's ruling
+    // 2026-12-10: every voice metric reaches the caregiver daily)
+    const rateWindows = hasSpan ? mc.speechRateWindows(audioData, span.speechStart, span.speechEnd) : [];
     return {
         version: UNITS_VERSION,
         spanSeconds: hasSpan ? span.speechEnd - span.speechStart : 0,
@@ -129,7 +133,7 @@ export function answerUnits(mc, audioData, span, speech, { words = null, wordTim
         shimmer: shim,
         glottalPeriods: marks.reduce((n, run) => n + Math.max(0, run.length - 1), 0),
         centroid,
-        rate: { wordGroups },
+        rate: { wordGroups, windows: rateWindows },
     };
 }
 
@@ -189,13 +193,36 @@ export function poolReadings(unitsFromAnswers) {
     // rate spread: each group against its own answer's median rate (withinAnswerRateSpread), never across answers
     const anyGroups = list.some((u) => Array.isArray(u.rate.wordGroups));
     const rate = withinAnswerRateSpread(list.map((u) => u.rate.wordGroups));
+    // THE THREE PER-ANSWER CADENCE METRICS, POOLED (r326-a, Ed's ruling 2026-12-10: every voice metric reaches the
+    // caregiver daily). Each is the per-answer formula over the day's units:
+    //   wpm: the day's words over its speech-active time (each answer's span less its pauses), as calculateCadenceMetrics
+    //        divides one answer's words (WPM_ACTIVE_DIVISOR_SINCE); only answers whose words are known count, in both sums.
+    //   pause_duration_avg: the mean of every pause in the day's answers (0 when there is none, as per answer).
+    //   speech_rate_variability_windowed: within each answer, as the rate spread (Ed, 2026-12-06): each 1 s window's
+    //        rate over its own answer's mean window rate, then the coefficient of variation of all of them. An answer
+    //        under two windows, or with no syllable onset, adds none.
+    const counted = list.filter((u) => Number.isFinite(u.words));
+    const countedActive = sum(counted.map((u) => u.spanSeconds - sum(u.pauses)));
+    const countedWords = sum(counted.map((u) => u.words));
+    const relRates = [];
+    for (const u of list) {
+        const w = Array.isArray(u.rate?.windows) ? u.rate.windows : [];
+        if (w.length < 2) continue;
+        const m = sum(w) / w.length;
+        if (m > 0) for (const r of w) relRates.push(r / m);
+    }
+    const relMean = relRates.length ? sum(relRates) / relRates.length : 0;
+    const relCv = relRates.length >= 2 && relMean > 0 ? Math.sqrt(sum(relRates.map((r) => (r - relMean) ** 2)) / relRates.length) / relMean : null;
     const cadence = span > 0 ? {
+        wpm: counted.length && countedActive > 0 ? Math.round((countedWords * 60) / countedActive) : null,
+        pause_duration_avg: Number((pauses.length ? pauseTotal / pauses.length : 0).toFixed(2)),
+        speech_rate_variability_windowed: relCv === null ? null : Number(relCv.toFixed(3)),
         // the MEDIAN pause (Ed, 2026-11-08): the pooled mean never settled (halves still 0.34 vs 0.22 s at 77 s) —
-        // one long pause in a day moves the mean, not the median. Per answer the mean stays (pause_duration_avg).
+        // one long pause in a day moves the mean, not the median. Both are pooled since r326-a (Ed, 2026-12-10).
         pause_duration_median: Number((pauses.length ? percentile(pauses, 50) : 0).toFixed(2)),
         speaking_time_ratio: Number(Math.max(0, Math.min(1, (span - pauseTotal) / span)).toFixed(3)),
         speech_rate_spread_words: anyGroups && rate.spread !== null ? Number(rate.spread.toFixed(3)) : null,
-    } : { pause_duration_median: null, speaking_time_ratio: null, speech_rate_spread_words: null };
+    } : { wpm: null, pause_duration_avg: null, speech_rate_variability_windowed: null, pause_duration_median: null, speaking_time_ratio: null, speech_rate_spread_words: null };
 
     // pitch: levels from the raw F0; variation from each answer's semitones off its own median
     const f0 = cat(list, (u) => u.pitch.f0), st = cat(list, (u) => u.pitch.st);
@@ -252,6 +279,7 @@ export function poolReadings(unitsFromAnswers) {
             spanSeconds: span,
             words: wordsKnown.length ? sum(wordsKnown.map((u) => u.words)) : null,
             wordGroups: rate.groups,
+            rateWindows: relRates.length,
             voicedFrames: f0.length,
             glottalPeriods: glottal,
             volumeWindows: db.length,

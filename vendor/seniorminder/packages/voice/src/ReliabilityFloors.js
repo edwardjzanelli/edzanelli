@@ -127,12 +127,13 @@ export const METRIC_PATHS = Object.freeze({
 export const INFLECTION_INPUTS = Object.freeze(['pitch.mean_hz', 'pitch.variation_st','voiceQuality.harmonic_to_noise', 'volume.mean_db', 'volume.std_dev']);
 
 /**
- * DAILY POOLING (Pooling.js, Ed's ruling 2026-11-08): where each pooled metric lives in measurePooled's result. The
- * per-answer metrics, less wpm (word rate stays per answer) and the per-answer rate variability, plus the pooled rate
- * spread; the pause length pools as the MEDIAN pause (the pooled mean never settled), not the mean.
+ * DAILY POOLING (Pooling.js, Ed's ruling 2026-11-08): where each pooled metric lives in measurePooled's result. Every
+ * per-answer metric (r326-a, Ed's ruling 2026-12-10: never remove care information, every voice metric reaches the
+ * caregiver daily; wpm, the windowed rate variability and the mean pause were per answer only until then), plus the
+ * pooled rate spread and the MEDIAN pause.
  */
 export const POOLED_METRIC_PATHS = Object.freeze({
-    ...Object.fromEntries(Object.entries(METRIC_PATHS).filter(([k]) => k !== 'cadence.wpm' && k !== 'cadence.speech_rate_variability_windowed' && k !== 'cadence.pause_duration_avg')),
+    ...METRIC_PATHS,
     'cadence.pause_duration_median': ['cadence', 'pause_duration_median'],
     'cadence.speech_rate_spread_words': ['cadence', 'speech_rate_spread_words'],
 });
@@ -224,12 +225,41 @@ export const POOLED_FLOOR_CURVE = Object.freeze({
     'inflection': { evidence: 'voicedFrames', min: { 1: 106, 1.5: 106, 2: 106, 3: 106 }, tolerance: { 1: '±1 on 0-10', 1.5: '±1.5 on 0-10', 2: '±2 on 0-10', 3: '±3 on 0-10' } },
 });
 
-/** The pooled floors in force: each metric's floor on the curve at its POOLED_TOLERANCE. */
-export const POOLED_FLOORS = Object.freeze(Object.fromEntries(Object.entries(POOLED_FLOOR_CURVE).map(([m, c]) => {
-    const k = POOLED_TOLERANCE[m];
-    if (!(k in c.min)) throw new Error(`POOLED_TOLERANCE ${m}: ${k}x is not on the curve (${Object.keys(c.min).join(', ')})`);
-    return [m, Object.freeze({ evidence: c.evidence, min: c.min[k], tolerance: c.tolerance[k], scale: k })];
-})));
+/**
+ * THE POOLED FLOORS SET BY COVERAGE (r326-a, Ed's ruling 2026-12-10: never remove care information; every voice metric
+ * reaches the caregiver daily). Each is the highest floor at which the metric still has a value on at least 90 % of
+ * the first senior's days with speech: prod1's 52 local days, 2026-08-25 to 2026-11-06 (623 answers, his clips in
+ * C:/tmp/voiceprint/prod1 and prod1-checkins, outside the repository; America/Los_Angeles), each day pooled as the
+ * nightly job pools it (tiny.en word timings, measurePcm units). 90 % of 52 is 47 days: the floor is the 47th-largest
+ * day's evidence (the five days under it are the shortest). These replace the curve's rows for the metrics below;
+ * the curve stays as derived. The tolerance and scale are the ones the metric's halves are compared at.
+ * What each costs, on the same days: their alternating halves (answers 0, 2, 4, ... against 1, 3, 5, ..., each pooled),
+ * over the days whose halves both hold at least the floor, disagree beyond the tolerance in (disagreeing / pairs):
+ *   wpm 5/16, pause_duration_avg 15/18, speech_rate_variability_windowed 24/34, pause_duration_median 9/18,
+ *   speaking_time_ratio 6/18, speech_rate_spread_words 18/30, pitch.variation_st 1/12, pitch.p5_hz 1/12.
+ * Inflection keeps its curve floor (106 voiced frames): what holds it back is its inputs (INFLECTION_INPUTS), and
+ * pitch.variation_st here is one of them.
+ */
+export const POOLED_COVERAGE_FLOORS = Object.freeze({
+    'cadence.wpm': Object.freeze({ evidence: 'words', min: 27, tolerance: '±15 % of the rate', scale: 1 }),                 // was not pooled
+    'cadence.pause_duration_avg': Object.freeze({ evidence: 'spanSeconds', min: 10.2, tolerance: '±0.10 s', scale: 1 }),    // was not pooled
+    'cadence.speech_rate_variability_windowed': Object.freeze({ evidence: 'rateWindows', min: 2, tolerance: '±0.10 CV', scale: 1 }),   // was not pooled
+    'cadence.pause_duration_median': Object.freeze({ evidence: 'spanSeconds', min: 10.2, tolerance: '±0.10 s', scale: 1 }), // was Infinity (1x)
+    'cadence.speaking_time_ratio': Object.freeze({ evidence: 'spanSeconds', min: 10.2, tolerance: '±0.20', scale: 2 }),     // was 20.95 (2x)
+    'cadence.speech_rate_spread_words': Object.freeze({ evidence: 'wordGroups', min: 4, tolerance: '±0.20', scale: 2 }),    // was 23 (2x)
+    'pitch.variation_st': Object.freeze({ evidence: 'voicedFrames', min: 972, tolerance: '±35 %', scale: 1 }),              // was 1103 (1x)
+    'pitch.p5_hz': Object.freeze({ evidence: 'voicedFrames', min: 972, tolerance: '±3 semitones', scale: 1.5 }),            // was 1103 (1.5x)
+});
+
+/** The pooled floors in force: each metric's floor on the curve at its POOLED_TOLERANCE, unless set by coverage. */
+export const POOLED_FLOORS = Object.freeze({
+    ...Object.fromEntries(Object.entries(POOLED_FLOOR_CURVE).map(([m, c]) => {
+        const k = POOLED_TOLERANCE[m];
+        if (!(k in c.min)) throw new Error(`POOLED_TOLERANCE ${m}: ${k}x is not on the curve (${Object.keys(c.min).join(', ')})`);
+        return [m, Object.freeze({ evidence: c.evidence, min: c.min[k], tolerance: c.tolerance[k], scale: k })];
+    })),
+    ...POOLED_COVERAGE_FLOORS,
+});
 
 /** The real-speech rule on a pool: the same SPEECH, over the pooled words and voiced frames, for the pooled span metrics. */
 export const POOLED_SPEECH = Object.freeze({

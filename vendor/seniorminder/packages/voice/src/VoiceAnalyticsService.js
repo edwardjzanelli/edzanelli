@@ -82,6 +82,16 @@ export const CENTROID_HANN_SINCE = '2026-12-06T00:00:00-08:00';
  */
 export const RATE_SPREAD_WITHIN_ANSWER_SINCE = '2026-12-06T00:00:00-08:00';
 
+/**
+ * THE ONE-MARK-PER-CYCLE CUTOVER (r326-a, 2026-12-09): from local midnight 2026-12-10 in America/Los_Angeles,
+ * MetricsCalculator.periodMarks marks a voiced run at its sub-cycles only when nearly all its cycles qualify
+ * (SUBCYCLE_RUN_SHARE); before it, any cycle with two comparable peaks could carry a second mark halfway through, and
+ * local jitter read higher (Ed's voice-lab take: 0.036 before, 0.029 after, Praat 0.029). A different number for the
+ * same voice, so jitter's baseline averages only analyses on or after the later of this and its earlier cutovers.
+ * Shimmer reads its own marks (peakMarks) and does not change. Old rows stay as written; no schema change.
+ */
+export const JITTER_ONE_MARK_PER_CYCLE_SINCE = '2026-12-10T00:00:00-08:00';
+
 /** The later of two cutover instants (ISO strings with offsets). */
 const laterOf = (a, b) => (Date.parse(a) >= Date.parse(b) ? a : b);
 
@@ -549,7 +559,8 @@ export class VoiceAnalyticsService {
             // HNR, jitter, shimmer and inflection (computed from HNR): the later of the span cutover and their Praat one
             voiceQuality: {
                 harmonic_to_noise: since(laterOf(SPAN, HNR_PRAAT_SINCE), a => a.voiceQuality?.harmonic_to_noise),
-                jitter: since(laterOf(SPAN, JITTER_PRAAT_SINCE), a => a.voiceQuality?.jitter),
+                // jitter: the later of those and its one-mark-per-cycle cutover
+                jitter: since(laterOf(laterOf(SPAN, JITTER_PRAAT_SINCE), JITTER_ONE_MARK_PER_CYCLE_SINCE), a => a.voiceQuality?.jitter),
                 shimmer: since(laterOf(SPAN, SHIMMER_PRAAT_SINCE), a => a.voiceQuality?.shimmer),
                 // the centroid: the later of the span cutover and its Hann-window one
                 spectral_centroid: since(laterOf(SPAN, CENTROID_HANN_SINCE), a => a.voiceQuality?.spectral_centroid)
