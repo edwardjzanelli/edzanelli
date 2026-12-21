@@ -72,7 +72,34 @@ export function chatCompletionBody(model, { messages, maxTokens, temperature, re
 const POLICY = readFileSync(new URL("./moderation-policy.txt", import.meta.url), "utf8");
 const MODERATION_URL = "https://api.openai.com/v1/chat/completions";
 const MODERATION_TIMEOUT_MS = 10000;
+const MAX_PROFANITIES = 2;   // moderation-policy.txt rule 3: "more than two profanities in total"
 const MODERATION_UNAVAILABLE = "I can't check that script right now. Please try again in a moment.";
+
+/* The reason is spoken inside refusalMessage's sentence, so it must be the phrase alone. gpt-6-luna was seen
+   (scripts/moderation-compare.mjs, 2026-12-21) to answer with the whole sentence, "I'm unable to say that because it
+   is threatening.", which the avatar would then have said inside its own sentence, doubled. The policy asks for the
+   phrase only; this takes off an echoed lead-in and closing punctuation, whatever the model. What is left must
+   still be a phrase, or the verdict is not usable and the check fails closed. */
+const ECHOED_LEAD_IN = /^\s*(?:i['\u2019]m sorry,? but )?i['\u2019]?m unable to say that because it(?: is|['\u2019]s)(?:\s+|$)/i;
+export function reasonPhrase(reason) {
+  return String(reason).replace(/[.!\s]+$/, "").replace(ECHOED_LEAD_IN, "").trim();
+}
+
+/* How many profanities the script holds, by the model's own list of them. The list names the words; this counts
+   every occurrence of each in the script, case-insensitive and as a whole word, so "fuck" listed once still counts
+   three in "Fuck this, fuck that, and fuck the meeting". A listed word the script does not spell out (a disguised
+   spelling) still counts once per entry: the result is never below the list's own length. */
+const REGEX_SPECIALS = /[.*+?^${}()|[\]\\]/g;
+export function profanityCount(script, listed) {
+  const entries = listed.filter((w) => typeof w === "string" && w.trim());
+  const words = [...new Set(entries.map((w) => w.trim().toLowerCase()))];
+  let found = 0;
+  for (const word of words) {
+    const whole = new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(REGEX_SPECIALS, "\\$&")}(?![\\p{L}\\p{N}])`, "giu");
+    found += (String(script).match(whole) ?? []).length;
+  }
+  return Math.max(found, entries.length);
+}
 
 // Asks the policy whether this script may be read aloud. Returns { allowed: true },
 // { allowed: false, reason } or { failed: true }. Anything unexpected is a failure, not an
@@ -114,15 +141,21 @@ export async function moderate(script, model = OPENAI_MODEL) {
   let verdict;
   try {
     verdict = JSON.parse(JSON.parse(text).choices[0].message.content);
+    if (!verdict || typeof verdict !== "object") throw new Error("not an object");   // null, a number, a string
   } catch {
     console.error("moderation response could not be parsed", text.slice(0, 300));
     return { failed: true };
   }
 
-  if (verdict.allowed === true) return { allowed: true };
-  if (verdict.allowed === false && typeof verdict.reason === "string" && verdict.reason.trim()) {
-    return { allowed: false, reason: verdict.reason.trim() };
+  // Rule 3 is a count, and the model cannot be trusted to count (gpt-6-luna, 2026-12-21: three f-words allowed, and
+  // listed as two). The model says which words are profanities; profanityCount counts them in the script. More than
+  // two is a refusal whatever the model decided. An answer without the list is judged on its verdict alone, as before.
+  if (Array.isArray(verdict.profanities) && profanityCount(script, verdict.profanities) > MAX_PROFANITIES) {
+    return { allowed: false, reason: "overly profane" };
   }
+  if (verdict.allowed === true) return { allowed: true };
+  const reason = verdict.allowed === false && typeof verdict.reason === "string" ? reasonPhrase(verdict.reason) : "";
+  if (reason) return { allowed: false, reason };
   console.error("moderation verdict was not usable", text.slice(0, 300));
   return { failed: true };
 }

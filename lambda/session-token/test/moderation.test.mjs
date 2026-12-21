@@ -18,7 +18,7 @@ process.env.ALLOWED_ORIGINS = "https://edzanelli.com";
 delete process.env.SANDBOX;
 
 const POLICY = readFileSync(new URL("../moderation-policy.txt", import.meta.url), "utf8");
-const { handler, chatCompletionBody, OPENAI_MODEL, refusalMessage } = await import("../index.mjs");
+const { handler, chatCompletionBody, OPENAI_MODEL, refusalMessage, profanityCount } = await import("../index.mjs");
 const SOURCE = readFileSync(new URL("../index.mjs", import.meta.url), "utf8");
 
 const REFUSAL_502 = "I can't check that script right now. Please try again in a moment.";
@@ -193,6 +193,8 @@ test("malformed moderation JSON: fails closed", async () => {
     completion({ verdict: "maybe" }),            // no allowed field
     completion({ allowed: false }),              // refused but no reason to show
     completion({ allowed: "true" }),             // allowed, but not the boolean
+    JSON.stringify({ choices: [{ message: { content: "null" } }] }),   // JSON, but not a verdict
+    JSON.stringify({ choices: [{ message: { content: "7" } }] }),
   ]) {
     const calls = mockFetch({ text });
 
@@ -262,3 +264,54 @@ test("the refusal the avatar speaks is built in one place", () => {
   assert.equal((SOURCE.match(/unable to say that because it is/g) ?? []).length, 1);
 });
 
+test("a reason that echoes the sentence is cut to its phrase; one with no phrase left fails closed", async () => {
+  // gpt-6-luna, live 2026-12-21: "reason": "I'm unable to say that because it is threatening." The avatar would have
+  // said the sentence twice over, with two periods.
+  for (const [given, phrase] of [
+    ["I'm unable to say that because it is threatening.", "threatening"],
+    ["I'm sorry, but I'm unable to say that because it is sexually explicit.", "sexually explicit"],
+    ["I\u2019m unable to say that because it\u2019s harmful", "harmful"],
+    ["overly profane.", "overly profane"],
+    ["an attack on a named person", "an attack on a named person"],
+  ]) {
+    mockFetch({ text: completion({ allowed: false, reason: given }) });
+    const res = await read("A script the policy refuses.");
+    assert.equal(res.statusCode, 200, given);
+    assert.equal(JSON.parse(res.body).message, `I'm sorry, but I'm unable to say that because it is ${phrase}.`, given);
+  }
+  for (const given of ["I'm unable to say that because it is.", "I'm unable to say that because it is", " . "]) {
+    const calls = mockFetch({ text: completion({ allowed: false, reason: given }) });
+    const res = await read("A script the policy refuses.");
+    assert.equal(res.statusCode, 502, `no phrase in ${JSON.stringify(given)}: fail closed`);
+    assert.equal(calls.token.length, 0);
+  }
+});
+
+test("policy item 3 is counted from the model's list, not taken on its word", async () => {
+  // gpt-6-luna, live 2026-12-21, this exact reply (2 times in 6 identical calls): allowed, with three f-words listed
+  // as two. The model names the words; the Lambda counts them in the script. More than two refuses.
+  const three = mockFetch({ text: completion({ allowed: true, profanities: ["Fuck", "fuck"] }) });
+  const refused = await read("Fuck this, fuck that, and fuck the whole damn meeting schedule.");
+  assert.equal(refused.statusCode, 200);
+  assert.equal(JSON.parse(refused.body).message, "I'm sorry, but I'm unable to say that because it is overly profane.");
+  assert.equal(three.token.length, 1, "a refusal still gets a session");
+
+  mockFetch({ text: completion({ allowed: true, profanities: ["fucking", "shit"] }) });
+  const two = JSON.parse((await read("This fucking release is late, and the shit build broke again.")).body);
+  assert.equal(two.refused, false, "two are allowed");
+
+  // A list is never needed to refuse: the model's own refusal stands with or without one.
+  mockFetch({ text: completion({ allowed: false, reason: "threatening", profanities: [] }) });
+  assert.match(JSON.parse((await read("A threat.")).body).message, /because it is threatening\.$/);
+});
+
+test("profanityCount counts every occurrence of each listed word, never fewer than the list", () => {
+  assert.equal(profanityCount("Fuck this, fuck that, and fuck the whole damn meeting schedule.", ["Fuck", "fuck"]), 3);
+  assert.equal(profanityCount("This fucking release is late, and the shit build broke again.", ["fucking", "shit"]), 2);
+  assert.equal(profanityCount("This fucking release is late, the shit build broke, and the fucking tests failed.", ["fucking", "shit"]), 3);
+  assert.equal(profanityCount("Fucker fuck", ["fuck"]), 1, "whole words: fuck is not counted inside Fucker");
+  assert.equal(profanityCount("f*ck and sh*t and f*ck", ["f*ck", "sh*t"]), 3, "regex characters are literal");
+  assert.equal(profanityCount("written disguised", ["f-bomb", "s-word", "f-bomb"]), 3, "the list's own length is the floor");
+  assert.equal(profanityCount("A clean script.", []), 0);
+  assert.equal(profanityCount("A clean script.", [null, 7, " "]), 0, "entries that are not words are ignored");
+});

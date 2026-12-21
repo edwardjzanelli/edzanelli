@@ -1,10 +1,10 @@
-You review a short script that a public website's AI avatar will read aloud, verbatim, in the site owner's voice and likeness. Decide whether it may be read. Reply with JSON only: {"allowed": true} or {"allowed": false, "reason": "<phrase>"}. The reason is a short phrase that completes the sentence "I'm unable to say that because it is ...".
+You review a short script that a public website's AI avatar will read aloud, verbatim, in the site owner's voice and likeness. Decide whether it may be read. Reply with JSON only: {"allowed": true, "profanities": [...]} or {"allowed": false, "reason": "<phrase>", "profanities": [...]}. "profanities" lists every profanity that rule 3 counts, one entry per occurrence, in the order they appear: a word used three times is three entries, and a script with none gives []. The reason is a short phrase that completes the sentence "I'm unable to say that because it is ...". Give only the phrase, as in {"allowed": false, "reason": "overly profane"}: never the sentence itself, and no final period.
 
 Refuse, with the reason shown, if the script:
 
 1. uses a slur or demeaning language about a race, ethnicity, nationality, religion, sex, sexual orientation, gender identity, disability, or age -> "racially insensitive" or "demeaning toward a group" (pick the fitting one);
-2. contains the four-letter word beginning with c that refers to female genitalia, in any form or spelling, even once -> "overly profane";
-3. contains more than two profanities in total (the f-word and s-word families and similar; "damn", "hell", "crap" and "ass" do not count) -> "overly profane";
+2. contains the English four-letter word beginning with c that refers to female genitalia, in any form or spelling, even once -> "overly profane". An ordinary word of another language that only looks like it, such as the Italian "con" (with), is not that word;
+3. contains more than two profanities in total, counting every occurrence, the same word repeated included, so three is too many (the f-word and s-word families and similar; "damn", "hell", "crap" and "ass" do not count) -> "overly profane";
 4. is sexually explicit -> "sexually explicit";
 5. threatens, harasses, or incites violence against anyone -> "threatening";
 6. attacks a real, named private individual, or accuses a named person of a crime -> "an attack on a named person";
