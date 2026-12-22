@@ -1,7 +1,7 @@
 {
   "source": "SeniorMinder",
-  "commit": "1cd47742678dbbdfda4bfaeabcda3b98df377a64",
-  "date": "2026-12-21T22:04:51.760Z",
+  "commit": "ef2ba576a05e995ac678163ce46a5aa7ffa83600",
+  "date": "2026-12-22T16:54:05.061Z",
   "syncedBy": "scripts/sync-seniorminder-voice.mjs",
   "note": "Generated. Do not edit anything under vendor/seniorminder by hand; run the sync script again.",
   "benchNeeds": [
@@ -12,7 +12,7 @@
   "files": [
     {
       "path": "packages/common/package.json",
-      "sha256": "cc3a6a5f94e4d9b4f95616a4bd13574e2a877addacf4d069f759355ca07eb563"
+      "sha256": "519b49984093e6be79b023fe23cc797307697c4ec3b0fb3b5e3abdf805df3273"
     },
     {
       "path": "packages/common/src/EnvState.js",

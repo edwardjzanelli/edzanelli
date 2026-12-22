@@ -6,7 +6,7 @@
   "min_words": 4,
   "placeholder": "{{transcript}}",
   "source": {
-    "commit": "1cd47742678dbbdfda4bfaeabcda3b98df377a64",
+    "commit": "ef2ba576a05e995ac678163ce46a5aa7ffa83600",
     "prompt_and_max_tokens_and_min_words": "packages/voice/src/SentimentAnalyzer.js",
     "model": "packages/orchestrator/src/llm/LLMService.js (OPENAI_MODEL, as packages/orchestrator/src/scheduler/SchedulerInit.js builds its OpenAIProvider)"
   }
