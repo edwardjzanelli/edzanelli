@@ -5,6 +5,13 @@ frontend:
       commands:
         # The image this build runs on, for the log: the app sets no custom image, so it is Amplify's default.
         - grep -E '^(PRETTY_NAME|VERSION_ID)=' /etc/os-release; node --version
+        # Node 24 (node24-a, 2026-12-22; Node 20 reached end of life 2026-04-30). The default image may not carry
+        # 24, so nvm installs it; nvm use in preBuild holds for the rest of the build. The node --version line below
+        # prints what the build runs on, and grep turns the build red (nothing deploys) if that is not Node 24.
+        - nvm install 24.24.0
+        - nvm use 24.24.0
+        - node --version; npm --version
+        - node --version | grep -E '^v24\.'
         - npm ci
         # The deploy gate's browser (scripts/voice-live.mjs): Playwright's headless Chromium. Then ldd lists any
         # shared library it cannot find on this image (Amazon Linux 2023.12, where the build user is not root), and

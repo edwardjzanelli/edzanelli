@@ -2,6 +2,9 @@
   "name": "edzanelli",
   "private": true,
   "version": "1.2.0",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "description": "edzanelli.com. Static site assembled from src/ by build/build.mjs. esbuild bundles the LiveAvatar SDK for the Ask page, and the vendored SeniorMinder voice-health code for the Voice page (vendor/seniorminder, with its own pinned esbuild).",
   "scripts": {
     "build:site": "node build/build.mjs",
