@@ -24,7 +24,15 @@ import { fileURLToPath } from "node:url";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SELF = "test/retiring-names-pin.test.mjs";
 
-const RETIRING_MODEL = /\bgpt-4(?:o|\.1)(?:-mini)?(?!\w|\.\d)/g;   // gpt-4o, gpt-4o-mini, gpt-4.1, gpt-4.1-mini
+/* The retiring models in every form a person writes them, any case: the API names (gpt-4o, gpt-4o-mini, gpt-4.1,
+   gpt-4.1-mini), and the display forms a page or a README uses ("GPT-4o", "GPT 4o", "ChatGPT 4o mini", "4o mini",
+   "4o-mini", "4.1 mini", "4.1-mini"). A bare "4.1" is not a model name on its own and is left alone; a bare "4o" is.
+   Widened 2026-12-21 after the Ask menu's "ChatGPT 4o mini" (src/pages/ask.html:39) got past the API-name pattern. */
+const RETIRING_MODEL = new RegExp([
+  String.raw`(?<![\w.])(?:gpt[-\s]?)?4o(?:[-\s]mini)?(?!\w|\.\d)`,   // 4o, 4o mini, 4o-mini, GPT-4o, gpt 4o mini
+  String.raw`(?<![\w.])(?:gpt[-\s]?)?4\.1[-\s]mini(?!\w|\.\d)`,      // 4.1 mini, 4.1-mini, GPT-4.1 mini
+  String.raw`\bgpt[-\s]?4\.1(?!\w|\.\d)`,                             // gpt-4.1, GPT 4.1
+].join("|"), "gi");
 const SDK_FLOOR = 23;                                              // 0.0.23
 const OLD_SDK = /(?<![\w.])0\.0\.(\d+)(?!\w|\.\d)/g;                 // a 0.0.N version; flagged when N < SDK_FLOOR
 const DATE = /\b20\d\d-\d\d-\d\d\b/;
@@ -117,6 +125,18 @@ test("the scanner finds what it is for (known answers)", () => {
   assert.equal(offences("Uses gpt-4o.\n", "README.md").length, 1, "markdown has no comments to hide in, and a period ends a name");
   assert.equal(offences("Was on 0.0.18.\n", "README.md").length, 1, "so does a version at the end of a sentence");
   assert.equal(offences("<!-- gpt-4o until 2026-12-21 -->\n", "a.html").length, 0);
+  // The display forms, outside comments: each one is found.
+  for (const shown of ["ChatGPT 4o mini", "4o mini", "4o-mini", "GPT-4o", "GPT 4o", "Gpt4o", "4.1 mini", "4.1-mini", "GPT-4.1", "GPT 4.1 mini", "gpt-4.1-mini"]) {
+    assert.equal(offences(`<option value="openai">${shown}</option>\n`, "a.html").length, 1, `the display form "${shown}"`);
+  }
+  assert.equal(offences("<!-- ChatGPT 4o mini until 2026-12-21 -->\n", "a.html").length, 0, "a display form in a dated comment");
+  // Not model names: a bare version, words that merely contain the letters, and the models in use.
+  for (const fine of ["Node 4.1 or later", "bo4o", "x4o", "4ox", "40 minutes", "ChatGPT 6 Luna", "gpt-6-luna", "Claude Sonnet 4.6"]) {
+    assert.equal(offences(`<p>${fine}</p>\n`, "a.html").length, 0, `"${fine}" is not a retiring model`);
+  }
+  // The label that got past the old pattern is caught by this one.
+  const oldAsk = execFileSync("git", ["show", "ccddc4c:src/pages/ask.html"], { cwd: ROOT, encoding: "utf8" });
+  assert.equal(offences(oldAsk, "src/pages/ask.html").length, 1, "ccddc4c's Ask menu, \"ChatGPT 4o mini\"");
   assert.ok(files.length > 50, `the scan covers the repository (${files.length} files)`);
   assert.ok(files.includes("lambda/session-token/index.mjs") && files.includes("src/js/read.js"));
 });
@@ -131,5 +151,5 @@ test("package-lock.json holds the SDK at 0.0.23 and nothing below it", () => {
   const sdk = Object.entries(lock.packages).filter(([k]) => k.endsWith("node_modules/@heygen/liveavatar-web-sdk"));
   assert.ok(sdk.length >= 1);
   for (const [k, v] of sdk) assert.equal(v.version, "0.0.23", k);
-  assert.doesNotMatch(JSON.stringify(lock), new RegExp(RETIRING_MODEL.source));
+  assert.doesNotMatch(JSON.stringify(lock), new RegExp(RETIRING_MODEL.source, "i"));
 });
