@@ -15,8 +15,8 @@
    can land before the avatar's tracks are subscribed, and a speak_text sent that early is a race
    the server can lose silently. The first line waits for SESSION_STREAM_READY instead. */
 
-import { createAvatarSession } from "./avatar-session.js";
-import { READ_SESSION_CONFIG, serverMessage } from "./avatar-config.js";
+import { createAvatarSession, SOUND_WAIT_MS } from "./avatar-session.js";
+import { READ_SESSION_CONFIG, serverMessage, SOUND_BLOCKED_STATUS, soundOffMessage } from "./avatar-config.js";
 import {
   buttonState,
   estimateMs,
@@ -249,6 +249,20 @@ async function readScript(text) {
   await pause(READY_SETTLE_MS);
   if (run !== generation || !avatar.isLive()) return;
 
+  // Never into silence: if the browser still blocks playback, the read waits behind the stage's "Tap to turn on
+  // sound" for SOUND_WAIT_MS at most, then fails with a line the visitor can see.
+  const sound = await avatar.whenAudible(SOUND_WAIT_MS);
+  if (run !== generation) return;
+  if (sound === "timeout") {
+    log("sound stayed off", `${SOUND_WAIT_MS / 1000} s; nothing sent`);
+    cancelRead();
+    finish(soundOffMessage("Go"));
+    return;
+  }
+  if (sound !== "on" && sound !== "unchecked") return;   // "ended": the session is already gone
+  if (sound === "on" && avatar.isLive()) setStatus(statusLine("Reading"));
+  if (!avatar.isLive()) return;
+
   // Both bounds are sized per chunk: the chunk's own speech for the speak_ended wait, and
   // everything still unsaid for the hang guard, which is re-armed as each chunk goes out.
   const chunks = splitScript(text);
@@ -333,6 +347,10 @@ const avatar = createAvatarSession({
   onStartFailed: (err) => setStatus(stopRequested ? "Stopped"
     : serverMessage(err) || "The avatar is unavailable right now. Try again."),
   onDisconnected: cancelRead,
+  onSound: (state) => {
+    log("sound", state);
+    if (state === "blocked") setStatus(SOUND_BLOCKED_STATUS);
+  },
   onSpeakStarted: () => {
     speakingNow = true;
     log("avatar.speak_started");

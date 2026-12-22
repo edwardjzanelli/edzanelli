@@ -14,7 +14,9 @@
      - a start() that rejects (new in 0.0.23 against our old pin: the session was stopped while start() waited on
        the microphone) is a failed connect: onStartFailed, busy false, the button back, no raw error text, and the
        next start works;
-     - a microphone prompt left open does not hold the connect: start() goes on after 10 s. */
+     - a microphone prompt left open does not hold the connect: start() goes on after 10 s;
+     - sound: audio is unlocked inside the click; blocked playback at stream ready shows "Tap to turn on sound" and
+       holds speech for 30 s at most; the tap turns it on through the room's startAudio(). */
 
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
@@ -41,8 +43,8 @@ globalThis.window = { addEventListener: (type, fn) => { windowListeners[type] = 
 globalThis.document = { querySelectorAll: () => [] };
 
 const SDK = await import(SDK_URL);
-const { createAvatarSession } = await import("../src/js/avatar-session.js");
-const { ASK_SESSION_CONFIG, READ_SESSION_CONFIG, serverMessage } = await import("../src/js/avatar-config.js");
+const { createAvatarSession, SOUND_WAIT_MS, AUDIO_PLAYBACK_CHANGED } = await import("../src/js/avatar-session.js");
+const { ASK_SESSION_CONFIG, READ_SESSION_CONFIG, serverMessage, SOUND_BLOCKED_STATUS, soundOffMessage } = await import("../src/js/avatar-config.js");
 
 const TOKEN = "x.e30.y";   // a JWT-shaped token with an empty payload; the SDK only decodes it
 const TOKEN_URL = "https://lambda.test/";
@@ -172,7 +174,7 @@ test("a start() stopped while it waits on the microphone rejects, and the page g
 
   const starting = ctl.queueStart();
   await until("the SDK asks for the microphone", () => mic.asked === 1);
-  assert.deepEqual(last(), { live: false, busy: true, speaking: false }, "connecting: busy");
+  assert.deepEqual(last(), { live: false, busy: true, speaking: false, audible: false }, "connecting: busy");
 
   windowListeners.pagehide();   // the one stop that reaches the SDK mid-start: 0.0.23 ends the session
   // start() goes on waiting for the microphone (or its 10 s cap), then sees the session ended and rejects.
@@ -182,7 +184,7 @@ test("a start() stopped while it waits on the microphone rejects, and the page g
   assert.equal(seen.failed.length, 1, "onStartFailed once");
   assert.equal(seen.failed[0].fromServer, undefined, "an SDK error, not a Lambda message");
   assert.equal(serverMessage(seen.failed[0]), "", "so none of its text reaches the status line");
-  assert.deepEqual(last(), { live: false, busy: false, speaking: false }, "the button is released");
+  assert.deepEqual(last(), { live: false, busy: false, speaking: false, audible: false }, "the button is released");
   assert.equal(ctl.isBusy(), false);
   assert.equal(ctl.isLive(), false);
   assert.equal(seen.connected, 0);
@@ -191,9 +193,9 @@ test("a start() stopped while it waits on the microphone rejects, and the page g
   stubMicrophone();
   await ctl.queueStart();
   assert.equal(seen.connected, 1, "the second start connects");
-  assert.deepEqual(last(), { live: true, busy: false, speaking: false });
+  assert.deepEqual(last(), { live: true, busy: false, speaking: false, audible: false });
   await ctl.queueStop("Ended");
-  assert.deepEqual(last(), { live: false, busy: false, speaking: false });
+  assert.deepEqual(last(), { live: false, busy: false, speaking: false, audible: false });
 });
 
 test("a start the Lambda refuses shows the Lambda's own words and releases the button", async (t) => {
@@ -204,7 +206,7 @@ test("a start the Lambda refuses shows the Lambda's own words and releases the b
   await ctl.queueStart();
   assert.equal(seen.failed.length, 1);
   assert.equal(serverMessage(seen.failed[0]), "I can't check that script right now. Please try again in a moment.");
-  assert.deepEqual(last(), { live: false, busy: false, speaking: false });
+  assert.deepEqual(last(), { live: false, busy: false, speaking: false, audible: false });
   assert.deepEqual(calls, [TOKEN_URL], "no session was started");
 });
 
@@ -244,7 +246,209 @@ test("a microphone prompt left open holds the connect for 10 s at most", async (
   mock.timers.tick(1);
   await starting;
   assert.equal(seen.connected, 1, "connected without the microphone at 10 s");
-  assert.deepEqual(last(), { live: true, busy: false, speaking: false });
+  assert.deepEqual(last(), { live: true, busy: false, speaking: false, audible: false });
   mock.timers.reset();
   await ctl.queueStop("Ended");
+});
+
+// ── sound ────────────────────────────────────────────────────────────────────────────────────────────────────────
+/* The avatar's voice plays from the stage <video>, which livekit play()s when the stream is ready: seconds after the
+   click (moderation and the token come first). A browser that wants the click itself to unlock audio refuses that
+   play(), and the avatar speaks into silence. avatar-session.js unlocks audio inside the click, checks playback at
+   stream ready, and holds speech behind a "Tap to turn on sound" control for SOUND_WAIT_MS at most. */
+
+const notAllowed = () => Object.assign(new Error("play() failed because the user didn't interact with the document first"), { name: "NotAllowedError" });
+
+// The stage video: play() answers as the browser would; the sound control is inserted after it.
+function fakeVideo({ allow = true } = {}) {
+  return {
+    srcObject: null, muted: false, plays: 0, allow, inserted: null,
+    play() { this.plays++; return this.allow ? Promise.resolve() : Promise.reject(notAllowed()); },
+    insertAdjacentElement(where, el) { assert.equal(where, "afterend"); this.inserted = el; },
+  };
+}
+
+// A button as document.createElement makes one, enough for the control: hidden, a click listener, focus.
+function stubCreateElement(t) {
+  const made = [];
+  globalThis.document.createElement = (tag) => {
+    const el = { tag, hidden: false, listeners: {}, focused: 0,
+      addEventListener(type, fn) { this.listeners[type] = fn; }, focus() { this.focused++; } };
+    made.push(el);
+    return el;
+  };
+  t.after(() => { delete globalThis.document.createElement; });
+  return made;
+}
+
+// An AudioContext that starts suspended, as one made outside a gesture does.
+function stubAudioContext(t) {
+  const ac = { made: 0, resumed: 0, ticks: 0 };
+  globalThis.AudioContext = class {
+    constructor() { ac.made++; this.state = "suspended"; this.sampleRate = 48000; this.destination = {}; }
+    resume() { ac.resumed++; this.state = "running"; return Promise.resolve(); }
+    createBuffer() { return {}; }
+    createBufferSource() { return { connect() {}, start() { ac.ticks++; } }; }
+  };
+  t.after(() => { delete globalThis.AudioContext; });
+  return ac;
+}
+
+// A controller on a fake stage, connected (Read config: no microphone, no room joined), with the SDK session caught
+// so a test can fire its stream_ready the way the SDK does.
+async function connectedStage(t, video) {
+  silenceConsole(t);
+  t.mock.method(console, "info", () => {});
+  stubFetch();
+  stubMicrophone();
+  const start = SDK.LiveAvatarSession.prototype.start;
+  let s = null;
+  t.mock.method(SDK.LiveAvatarSession.prototype, "start", function (...args) { s = this; return start.apply(this, args); });
+  t.mock.method(SDK.LiveAvatarSession.prototype, "attach", () => {});   // no tracks here; the check reads the video
+  const seen = { states: [], sound: [] };
+  const ctl = createAvatarSession({
+    video, request: () => ({ avatar: "ed" }), sessionConfig: READ_SESSION_CONFIG, tokenUrl: TOKEN_URL,
+    onState: (st) => seen.states.push(st), onSound: (st) => seen.sound.push(st),
+  });
+  await ctl.queueStart();
+  assert.equal(ctl.isLive(), true);
+  return { ctl, seen, session: () => s, streamReady: () => s.emit(SDK.SessionEvent.SESSION_STREAM_READY) };
+}
+
+test("audio is unlocked inside the click: Start, Go and a settings change unlock before anything is awaited", async (t) => {
+  silenceConsole(t);
+  stubFetch();
+  stubMicrophone();
+  const ac = stubAudioContext(t);
+  const video = fakeVideo();
+  const ctl = createAvatarSession({ video, request: () => ({ avatar: "ed" }), sessionConfig: READ_SESSION_CONFIG, tokenUrl: TOKEN_URL });
+
+  const starting = ctl.queueStart();
+  // Synchronously, still inside the click: nothing has been awaited yet.
+  assert.equal(video.plays, 1, "the stage video was played in the click");
+  assert.equal(video.muted, false, "unmuted, so the unlock is for sound");
+  assert.equal(ac.made, 1, "an AudioContext was made in the click");
+  assert.equal(ac.resumed, 1, "and resumed in the click");
+  assert.equal(ac.ticks, 1, "a one-sample silent buffer was started on it");
+  await starting;
+
+  const restarting = ctl.queueRestart("Switching");
+  assert.equal(ac.resumed, 1, "already running: not resumed again");
+  assert.equal(ac.ticks, 2, "but the restart's change handler unlocks again");
+  await restarting;
+  await ctl.queueStop("Ended");
+
+  // The pages call the queue straight from their handlers, so the unlock is inside the gesture.
+  const read = readFileSync(new URL("../src/js/read.js", import.meta.url), "utf8");
+  const ask = readFileSync(new URL("../src/js/ask.js", import.meta.url), "utf8");
+  const go = read.match(/el\.go\.addEventListener\("click", \(\) => \{[\s\S]*?\n\}\);/);
+  assert.ok(go, "read.js has a Go click handler");
+  assert.match(go[0], /avatar\.queueStart\(\);/, "Go calls queueStart in its click handler");
+  assert.doesNotMatch(go[0], /await|async/, "nothing awaited before it");
+  assert.match(ask, /el\.start\.addEventListener\("click", \(\) => avatar\.queueStart\(\)\);/, "Start calls queueStart in its click handler");
+});
+
+test("playback on at stream ready: no control, speech goes at once, Ask can send", async (t) => {
+  const video = fakeVideo({ allow: true });
+  const made = stubCreateElement(t);
+  const stage = await connectedStage(t, video);
+  assert.equal(await stage.ctl.whenAudible(), "unchecked", "before the stream there is nothing to check");
+  stage.streamReady();
+  assert.equal(await stage.ctl.whenAudible(), "on");
+  assert.equal(stage.ctl.isAudible(), true);
+  assert.deepEqual(stage.seen.sound, ["on"]);
+  assert.equal(stage.seen.states.at(-1).audible, true, "onState carries audible");
+  assert.equal(made.length, 0, "no sound control was made");
+  await stage.ctl.queueStop("Ended");
+  assert.equal(stage.ctl.isAudible(), false, "audible is per session");
+});
+
+test("playback blocked at stream ready: the control shows, speech waits behind the tap, the tap turns sound on", async (t) => {
+  const video = fakeVideo({ allow: false });
+  const made = stubCreateElement(t);
+  const stage = await connectedStage(t, video);
+  const startAudio = t.mock.fn(async () => {});
+  stage.session().room.startAudio = startAudio;
+
+  stage.streamReady();
+  await until("the check reports blocked", () => stage.seen.sound.includes("blocked"));
+  assert.equal(made.length, 1, "one control");
+  const button = made[0];
+  assert.equal(video.inserted, button, "on the stage, after the video");
+  assert.equal(button.hidden, false);
+  assert.equal(button.textContent, "Tap to turn on sound");
+  assert.equal(button.focused, 1, "focused, so a keyboard visitor lands on it");
+  assert.equal(stage.ctl.isAudible(), false);
+
+  let said = null;
+  stage.ctl.whenAudible().then((r) => { said = r; });
+  for (let i = 0; i < 20; i++) await turn();
+  assert.equal(said, null, "speech is held while sound is off");
+
+  video.allow = true;            // the browser lets a play() inside the tap through
+  const playsBefore = video.plays;
+  button.listeners.click();      // the tap
+  assert.equal(startAudio.mock.callCount(), 1, "the room's startAudio() is called inside the tap");
+  assert.ok(video.plays > playsBefore, "and the stage video is played inside the tap");
+  await until("speech is released", () => said !== null);
+  assert.equal(said, "on");
+  assert.equal(button.hidden, true, "the control goes away");
+  assert.deepEqual(stage.seen.sound, ["blocked", "on"]);
+  await stage.ctl.queueStop("Ended");
+});
+
+test("playback blocked and no tap: speech gives up at 30 s, never later, and a stop lets go at once", async (t) => {
+  const video = fakeVideo({ allow: false });
+  stubCreateElement(t);
+  const stage = await connectedStage(t, video);
+  stage.streamReady();
+  await until("blocked", () => stage.seen.sound.includes("blocked"));
+
+  mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => mock.timers.reset());
+  let said = null;
+  stage.ctl.whenAudible().then((r) => { said = r; });
+  mock.timers.tick(SOUND_WAIT_MS - 1);
+  for (let i = 0; i < 20; i++) await turn();
+  assert.equal(said, null, "still waiting just short of 30 s");
+  mock.timers.tick(1);
+  await until("the wait ends", () => said !== null);
+  assert.equal(said, "timeout");
+  assert.equal(SOUND_WAIT_MS, 30000);
+
+  let second = null;
+  stage.ctl.whenAudible().then((r) => { second = r; });
+  mock.timers.reset();
+  await stage.ctl.queueStop("Ended");
+  await until("the stop releases the wait", () => second !== null);
+  assert.equal(second, "ended");
+});
+
+test("the pages wait on the sound before speaking and fail where the visitor can see it", () => {
+  const read = readFileSync(new URL("../src/js/read.js", import.meta.url), "utf8");
+  const ask = readFileSync(new URL("../src/js/ask.js", import.meta.url), "utf8");
+  // Read: after the readiness settle and before the first chunk, every read waits on the sound.
+  const body = read.slice(read.indexOf("async function readScript"), read.indexOf("for (const chunk of chunks)"));
+  assert.ok(body.indexOf("await pause(READY_SETTLE_MS)") < body.indexOf("await avatar.whenAudible(SOUND_WAIT_MS)"), "after the settle");
+  assert.match(body, /if \(sound === "timeout"\) \{[\s\S]*?finish\(soundOffMessage\("Go"\)\)/, "a timeout ends the read with a visible line");
+  assert.match(read, /if \(state === "blocked"\) setStatus\(SOUND_BLOCKED_STATUS\)/);
+  // Ask: the same bound ends the conversation; Send waits for sound.
+  assert.match(ask, /avatar\.whenAudible\(SOUND_WAIT_MS\)\.then\(\(sound\) => \{\s*if \(sound === "timeout" && avatar\.isLive\(\)\) avatar\.queueStop\(soundOffMessage\("Start"\)\);/);
+  assert.match(ask, /el\.send\.disabled = !live \|\| speaking \|\| !audible;/);
+  assert.match(ask, /!avatar\.isAudible\(\)\) return;/);
+  assert.equal(soundOffMessage("Go"), "Sound stayed off, so the avatar did not speak. Press Go to try again.");
+  assert.equal(SOUND_BLOCKED_STATUS, "Sound is off in this browser. Tap to turn on sound.");
+});
+
+test("what the sound check reads from 0.0.23 and livekit-client is there under the same names", async () => {
+  const { RoomEvent } = await import("livekit-client");
+  assert.equal(RoomEvent.AudioPlaybackStatusChanged, AUDIO_PLAYBACK_CHANGED, "the event avatar-session.js listens for");
+  const s = new SDK.LiveAvatarSession(TOKEN, READ_SESSION_CONFIG);
+  // room is private in the SDK's typings; the check and the tap read it at run time.
+  assert.ok(s.room, "LiveAvatarSession still keeps its livekit Room on .room");
+  assert.equal(typeof s.room.canPlaybackAudio, "boolean");
+  assert.equal(typeof s.room.startAudio, "function");
+  assert.equal(typeof s.room.on, "function");
+  const installed = JSON.parse(readFileSync(new URL("../node_modules/livekit-client/package.json", import.meta.url), "utf8"));
+  assert.equal(installed.version, "2.26.3", "the livekit-client 0.0.23 brings; recheck the audio path if it moves");
 });

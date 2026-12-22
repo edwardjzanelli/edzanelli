@@ -3,8 +3,8 @@
    lives in avatar-session.js, which the Read page shares.
    Any selector change while live restarts the session with the new settings. */
 
-import { createAvatarSession } from "./avatar-session.js";
-import { ASK_SESSION_CONFIG, serverMessage } from "./avatar-config.js";
+import { createAvatarSession, SOUND_WAIT_MS } from "./avatar-session.js";
+import { ASK_SESSION_CONFIG, serverMessage, SOUND_BLOCKED_STATUS, soundOffMessage } from "./avatar-config.js";
 
 const LLM_LABELS = { openai: "OpenAI", claude: "Claude", gemini: "Gemini" };
 
@@ -30,15 +30,16 @@ let currentLlm = null; // label for the avatar turns of the live session
 
 function setStatus(text) { el.status.textContent = text; }
 
-function setControls({ live, busy, speaking }) {
+function setControls({ live, busy, speaking, audible }) {
   el.start.hidden = live;
   el.stop.hidden = !live;
   el.poster.hidden = live;
   el.start.disabled = busy;
   el.stop.disabled = busy;
-  // The text box is usable only in a live session; Send is also held while the avatar is talking.
+  // The text box is usable only in a live session; Send is also held while the avatar is talking, and until the
+  // voice can be heard (a question sent into blocked playback would be answered into silence).
   el.text.disabled = !live;
-  el.send.disabled = !live || speaking;
+  el.send.disabled = !live || speaking || !audible;
 }
 
 function addTurn(role, text, label) {
@@ -83,6 +84,17 @@ const avatar = createAvatarSession({
     addDivider("New conversation: " + describe(sel));
   },
   onConnected: () => setStatus("Listening. Speak, or type below."),
+  // Sound blocked at stream ready: the stage shows "Tap to turn on sound". If it is still off after SOUND_WAIT_MS
+  // the conversation ends with a visible line rather than go on unheard.
+  onStreamReady: () => {
+    avatar.whenAudible(SOUND_WAIT_MS).then((sound) => {
+      if (sound === "timeout" && avatar.isLive()) avatar.queueStop(soundOffMessage("Start"));
+    });
+  },
+  onSound: (state) => {
+    if (state === "blocked") setStatus(SOUND_BLOCKED_STATUS);
+    else if (el.status.textContent === SOUND_BLOCKED_STATUS) setStatus("Listening. Speak, or type below.");
+  },
   // The Lambda's messages are written for visitors; any other error stays in the console.
   onStartFailed: (err) => setStatus(["The demo is unavailable right now.", serverMessage(err)].filter(Boolean).join(" ")),
   onUserSpeakStarted: () => setStatus("Hearing you"),
@@ -108,12 +120,12 @@ for (const sel of [el.avatar, el.language, el.llm, el.speed]) {
 el.composer.addEventListener("submit", (ev) => {
   ev.preventDefault();
   const text = el.text.value.trim();
-  if (!text || !avatar.isLive() || avatar.isSpeaking()) return;
+  if (!text || !avatar.isLive() || avatar.isSpeaking() || !avatar.isAudible()) return;
   // Not added to the transcript here: the SDK echoes typed text back as a user.transcription
   // event, which is what adds the turn (adding it here too printed it twice).
   avatar.message(text);
   el.text.value = "";
 });
 
-setControls({ live: false, busy: false, speaking: false });
+setControls({ live: false, busy: false, speaking: false, audible: false });
 setStatus("");

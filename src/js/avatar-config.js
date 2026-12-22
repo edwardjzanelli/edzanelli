@@ -20,3 +20,9 @@ export const READ_SESSION_CONFIG = { voiceChat: { autoStart: false } };
 export function serverMessage(err) {
   return err && err.fromServer && typeof err.message === "string" ? err.message.trim() : "";
 }
+
+/* Sound (avatar-session.js). While the browser still blocks playback when the stream is ready, the stage shows
+   "Tap to turn on sound" and the status line says why; nothing is said until the tap. If sound is still off after
+   SOUND_WAIT_MS, the session ends with soundOffMessage, naming the page's own button. */
+export const SOUND_BLOCKED_STATUS = "Sound is off in this browser. Tap to turn on sound.";
+export const soundOffMessage = (button) => `Sound stayed off, so the avatar did not speak. Press ${button} to try again.`;
