@@ -138,8 +138,10 @@ export function createAvatarSession(options) {
 
   /* Inside the click, before any await: resume an AudioContext with a one-sample silent buffer (what unlocks Web
      Audio where that is per gesture), and play() the stage's <video>, which is the element the voice will come out
-     of (what unlocks it where the policy is per element). The video has no stream yet: its play() stays pending
-     until livekit sets one, which aborts it; that rejection is expected and swallowed. */
+     of (what unlocks it where the policy is per element). The video has no stream yet, so its play() stays pending;
+     in every real-browser run (Chromium 159, default policy and --autoplay-policy=user-gesture-required, 2026-12-21)
+     it then resolved, unmuted, when livekit attached the stream, together with livekit's own play() calls. A browser
+     that rejects it instead (an abort on the new source) is caught and swallowed: the check at stream ready decides. */
   function unlockAudio() {
     try {
       const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
