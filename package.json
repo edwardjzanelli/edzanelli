@@ -8,7 +8,7 @@
     "build:sdk": "esbuild build/sdk-entry.js --bundle --format=esm --platform=browser --minify --outfile=website/js/vendor/liveavatar.esm.js",
     "build:voice": "npm ci --prefix vendor/seniorminder/scripts/voice-browser --no-audit --no-fund && node scripts/build-voice.mjs",
     "build": "npm run build:site && npm run build:sdk && npm run build:voice",
-    "test": "node --test lambda/session-token/test test",
+    "test": "node --test \"lambda/session-token/test/**/*.test.mjs\" \"test/**/*.test.mjs\"",
     "test:voice-parity": "node scripts/run-voice-parity.mjs",
     "gate:voice": "node scripts/voice-live.mjs --browser chromium",
     "voice-live:firefox": "node scripts/voice-live.mjs --browser firefox",

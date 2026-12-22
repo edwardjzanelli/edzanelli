@@ -80,7 +80,10 @@ async function page({ whisperText, answer, measurement = MEASUREMENT }) {
 
   globalThis.document = { getElementById: byId, createElement: (tag) => new FakeElement(tag), body: new FakeElement("body") };
   globalThis.window = globalThis;
-  globalThis.navigator = { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } };
+  // Defined, not assigned: Node 21+ (24 since node24-a) has its own navigator as a getter with no setter, and an
+  // assignment to it throws. Each page() defines a fresh one; Node 20, which has none, takes the same definition.
+  Object.defineProperty(globalThis, "navigator", { configurable: true, writable: true,
+    value: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } } });
   globalThis.AudioWorkletNode = class { constructor() { this.port = {}; worklet = this; } connect(n) { return n; } };
   globalThis.AudioContext = class {
     constructor() { this.sampleRate = RATE; this.state = "running"; this.audioWorklet = { addModule: async () => {} }; this.destination = {}; }

@@ -38,7 +38,8 @@ register("data:text/javascript," + encodeURIComponent(
    }`));
 
 globalThis.RTCPeerConnection = class { addTransceiver() {} };
-// With a window present livekit-client takes this for a browser and reads navigator (Node 20 has none).
+// With a window present livekit-client takes this for a browser and reads navigator. Node 20 had none, so it is
+// stubbed there; Node 21+ (24 since node24-a) has its own, and that one is used as it is.
 if (typeof globalThis.navigator === "undefined") globalThis.navigator = { userAgent: "node" };
 const windowListeners = {};
 globalThis.window = { addEventListener: (type, fn) => { windowListeners[type] = fn; } };
