@@ -16,7 +16,9 @@
        next start works;
      - a microphone prompt left open does not hold the connect: start() goes on after 10 s;
      - sound: audio is unlocked inside the click; blocked playback at stream ready shows "Tap to turn on sound" and
-       holds speech for 30 s at most; the tap turns it on through the room's startAudio(). */
+       holds speech for 30 s at most; the tap turns it on through the room's startAudio();
+     - the opening (Ask): the server speaks it on its own; it is heard from its first word: the output is held at
+       volume 0 until the sound is on, and an opening that started before that is cut and spoken again. */
 
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
@@ -44,7 +46,7 @@ globalThis.document = { querySelectorAll: () => [] };
 
 const SDK = await import(SDK_URL);
 const { createAvatarSession, SOUND_WAIT_MS, AUDIO_PLAYBACK_CHANGED } = await import("../src/js/avatar-session.js");
-const { ASK_SESSION_CONFIG, READ_SESSION_CONFIG, serverMessage, SOUND_BLOCKED_STATUS, soundOffMessage } = await import("../src/js/avatar-config.js");
+const { ASK_SESSION_CONFIG, READ_SESSION_CONFIG, ASK_OPENING, serverMessage, SOUND_BLOCKED_STATUS, soundOffMessage } = await import("../src/js/avatar-config.js");
 
 const TOKEN = "x.e30.y";   // a JWT-shaped token with an empty payload; the SDK only decodes it
 const TOKEN_URL = "https://lambda.test/";
@@ -262,7 +264,7 @@ const notAllowed = () => Object.assign(new Error("play() failed because the user
 // The stage video: play() answers as the browser would; the sound control is inserted after it.
 function fakeVideo({ allow = true } = {}) {
   return {
-    srcObject: null, muted: false, plays: 0, allow, inserted: null,
+    srcObject: null, muted: false, volume: 1, plays: 0, allow, inserted: null,
     play() { this.plays++; return this.allow ? Promise.resolve() : Promise.reject(notAllowed()); },
     insertAdjacentElement(where, el) { assert.equal(where, "afterend"); this.inserted = el; },
   };
@@ -296,7 +298,7 @@ function stubAudioContext(t) {
 
 // A controller on a fake stage, connected (Read config: no microphone, no room joined), with the SDK session caught
 // so a test can fire its stream_ready the way the SDK does.
-async function connectedStage(t, video) {
+async function connectedStage(t, video, extra = {}) {
   silenceConsole(t);
   t.mock.method(console, "info", () => {});
   stubFetch();
@@ -305,10 +307,12 @@ async function connectedStage(t, video) {
   let s = null;
   t.mock.method(SDK.LiveAvatarSession.prototype, "start", function (...args) { s = this; return start.apply(this, args); });
   t.mock.method(SDK.LiveAvatarSession.prototype, "attach", () => {});   // no tracks here; the check reads the video
-  const seen = { states: [], sound: [] };
+  const seen = { states: [], sound: [], turns: [], opening: [] };
   const ctl = createAvatarSession({
     video, request: () => ({ avatar: "ed" }), sessionConfig: READ_SESSION_CONFIG, tokenUrl: TOKEN_URL,
     onState: (st) => seen.states.push(st), onSound: (st) => seen.sound.push(st),
+    onAvatarTurn: (text) => seen.turns.push(text), onOpening: (how) => seen.opening.push(how),
+    ...extra,
   });
   await ctl.queueStart();
   assert.equal(ctl.isLive(), true);
@@ -451,4 +455,125 @@ test("what the sound check reads from 0.0.23 and livekit-client is there under t
   assert.equal(typeof s.room.on, "function");
   const installed = JSON.parse(readFileSync(new URL("../node_modules/livekit-client/package.json", import.meta.url), "utf8"));
   assert.equal(installed.version, "2.26.3", "the livekit-client 0.0.23 brings; recheck the audio path if it moves");
+});
+
+// ── the opening (Ask) ────────────────────────────────────────────────────────────────────────────────────────────
+
+/* The server speaks Ask's opening on its own when the session starts (the context's opening_text); SDK 0.0.23 sends
+   nothing for it. avatar-session.js makes it heard from its first word. The SDK's speech events are fired here the way
+   the SDK fires them (emit on the session); interrupt and repeat are caught on the session, since no room is joined. */
+
+function speech(t, stage) {
+  const s = stage.session();
+  const sent = { interrupts: 0, repeats: [] };
+  t.mock.method(s, "interrupt", () => { sent.interrupts++; });
+  t.mock.method(s, "repeat", (text) => { sent.repeats.push(text); return "e1"; });
+  return {
+    sent,
+    started: () => s.emit(SDK.AgentEventsEnum.AVATAR_SPEAK_STARTED, {}),
+    ended: () => s.emit(SDK.AgentEventsEnum.AVATAR_SPEAK_ENDED, {}),
+    said: (text) => s.emit(SDK.AgentEventsEnum.AVATAR_TRANSCRIPTION, { text }),
+  };
+}
+
+// The opening's waits are real time (the cut's 800 ms drain): wait on the clock, bounded.
+async function within(what, cond, ms = 3000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { if (cond()) return Date.now() - t0; await new Promise((r) => setTimeout(r, 10)); }
+  assert.fail(`never happened within ${ms} ms: ${what}`);
+}
+
+test("Ask's opening line is the context's: avatar-config, the prompt file, and what ask.js hands the session", () => {
+  const prompt = readFileSync(new URL("../prompts/ask-ed.txt", import.meta.url), "utf8").split(/\r?\n/);
+  assert.equal(prompt[0], "OPENING INTRO");
+  assert.equal(ASK_OPENING, prompt[1], "the line LiveAvatar context 430a8177 holds as opening_text");
+  const ask = readFileSync(new URL("../src/js/ask.js", import.meta.url), "utf8");
+  const read = readFileSync(new URL("../src/js/read.js", import.meta.url), "utf8");
+  assert.match(ask, /\r?\n  opening: ASK_OPENING,\r?\n/, "Ask passes its opening");
+  assert.doesNotMatch(read, /opening:/, "Read has no opening (no context): nothing is held or respoken there");
+});
+
+test("the opening starts after the sound is on: held at volume 0 only until then, heard as the server speaks it", async (t) => {
+  const video = fakeVideo({ allow: true });
+  stubCreateElement(t);
+  const stage = await connectedStage(t, video, { opening: ASK_OPENING });
+  const sp = speech(t, stage);
+  stage.streamReady();
+  assert.equal(video.volume, 0, "held from the attach");
+  assert.equal(stage.ctl.isAudible(), false);
+  await until("sound on", () => stage.seen.sound.includes("on"));
+  assert.equal(video.volume, 1, "lifted as soon as the sound is on");
+  assert.deepEqual(stage.seen.opening, ["heard"]);
+  assert.equal(stage.ctl.isAudible(), true);
+  sp.started();
+  sp.said(ASK_OPENING);
+  sp.ended();
+  assert.equal(sp.sent.interrupts, 0, "nothing cut");
+  assert.deepEqual(sp.sent.repeats, [], "nothing spoken again");
+  assert.deepEqual(stage.seen.turns, [ASK_OPENING], "its turn is kept");
+  await stage.ctl.queueStop("Ended");
+});
+
+test("the opening starts before the sound is on: cut, played out at volume 0, then spoken again from its first word", async (t) => {
+  const video = fakeVideo({ allow: true });
+  stubCreateElement(t);
+  const stage = await connectedStage(t, video, { opening: ASK_OPENING });
+  const sp = speech(t, stage);
+  sp.started();                       // the server's opening, before the page has the stream
+  stage.streamReady();
+  assert.equal(video.volume, 0, "held");
+  await until("the cut", () => sp.sent.interrupts === 1);
+  assert.equal(video.volume, 0, "still held while it is speaking");
+  assert.equal(stage.ctl.isAudible(), false, "Send stays held");
+  sp.said("Hi, I'm Ed's AI ");        // the cut opening's turn
+  sp.ended();
+  for (let i = 0; i < 20; i++) await turn();
+  assert.equal(video.volume, 0, "still held while its last audio plays out");
+  assert.deepEqual(sp.sent.repeats, [], "not spoken again yet");
+  const waited = await within("spoken again", () => sp.sent.repeats.length === 1);
+  assert.ok(waited >= 700, `spoken again only after the cut's last audio has played out (${waited} ms)`);
+  assert.deepEqual(sp.sent.repeats, [ASK_OPENING], "the same line, whole");
+  assert.equal(video.volume, 1, "the hold is lifted before it is spoken");
+  assert.equal(stage.ctl.isAudible(), false, "Send held until the respoken line starts");
+  sp.started();
+  await within("settled", () => stage.seen.opening.length === 1);
+  assert.deepEqual(stage.seen.opening, ["respoken"]);
+  sp.said(ASK_OPENING);
+  sp.ended();
+  assert.equal(stage.ctl.isAudible(), true);
+  assert.deepEqual(stage.seen.turns, [ASK_OPENING], "the cut turn is dropped, the respoken one kept");
+  await stage.ctl.queueStop("Ended");
+});
+
+test("a stop while the unheard opening is being cut: nothing is spoken again and the volume is given back", async (t) => {
+  const video = fakeVideo({ allow: true });
+  stubCreateElement(t);
+  const stage = await connectedStage(t, video, { opening: ASK_OPENING });
+  const sp = speech(t, stage);
+  sp.started();
+  stage.streamReady();
+  await until("the cut", () => sp.sent.interrupts === 1);
+  await stage.ctl.queueStop("Ended");
+  assert.equal(video.volume, 1);
+  for (let i = 0; i < 40; i++) await turn();
+  assert.deepEqual(sp.sent.repeats, []);
+  assert.deepEqual(stage.seen.opening, []);
+});
+
+test("Read (no opening): nothing is held, its own speech is not touched", async (t) => {
+  const video = fakeVideo({ allow: true });
+  stubCreateElement(t);
+  const stage = await connectedStage(t, video);
+  const sp = speech(t, stage);
+  sp.started();
+  stage.streamReady();
+  assert.equal(video.volume, 1);
+  await until("sound on", () => stage.seen.sound.includes("on"));
+  sp.said("Good afternoon.");
+  sp.ended();
+  assert.equal(sp.sent.interrupts, 0);
+  assert.deepEqual(sp.sent.repeats, []);
+  assert.deepEqual(stage.seen.turns, ["Good afternoon."]);
+  assert.equal(stage.ctl.isAudible(), true);
+  await stage.ctl.queueStop("Ended");
 });

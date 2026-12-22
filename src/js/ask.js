@@ -4,7 +4,7 @@
    Any selector change while live restarts the session with the new settings. */
 
 import { createAvatarSession, SOUND_WAIT_MS } from "./avatar-session.js";
-import { ASK_SESSION_CONFIG, serverMessage, SOUND_BLOCKED_STATUS, soundOffMessage } from "./avatar-config.js";
+import { ASK_SESSION_CONFIG, ASK_OPENING, serverMessage, SOUND_BLOCKED_STATUS, soundOffMessage } from "./avatar-config.js";
 
 const LLM_LABELS = { openai: "OpenAI", claude: "Claude", gemini: "Gemini" };
 
@@ -76,6 +76,9 @@ function describe(sel) {
 const avatar = createAvatarSession({
   video: el.video,
   sessionConfig: ASK_SESSION_CONFIG,
+  // The server speaks this line on its own when the session starts; avatar-session.js makes sure it is heard from its
+  // first word (held until the sound is on, or cut and spoken again).
+  opening: ASK_OPENING,
   request: selection,
   onState: setControls,
   onStatus: setStatus,

@@ -34,6 +34,39 @@ const PLAY_CHECK_MS = 5000;   // the element's play() outcome; past this, the ro
 // livekit-client's RoomEvent.AudioPlaybackStatusChanged (the bundle does not export livekit's enums; pinned in test).
 export const AUDIO_PLAYBACK_CHANGED = "audioPlaybackChanged";
 
+/* The opening (Ask). The page never asks for it: LiveAvatar's agent speaks the context's opening_text by itself once
+   the session is running. SDK 0.0.23's start() (lib/index.esm.js:1380-1430) sends nothing that starts or delays it
+   (startSession, room connect, waitForRequiredParticipants, the websocket, voice chat), and no command holds it. So it
+   can begin before the page has the stream or before playback is on (seen: avatar.speak_started 836 ms before playback
+   was confirmed), and its first words are lost. It cannot be held, so the page makes sure it is heard whole:
+     - when the stream attaches, the stage's output is held at volume 0 (not muted: muted is what a blocked autoplay
+       looks like, and the check reads it);
+     - when playback is confirmed on, if the opening has not started, the hold lifts and the opening is heard from its
+       first word as the server speaks it;
+     - if it has started (its first words went unheard), it is cut: once the session is CONNECTED (interrupt() and
+       repeat() throw before that, and the opening and the sound can both come first), interrupt; the hold lifts only
+       when it has stopped speaking and its last audio has played out (CUT_DRAIN_MS), never in the middle of it; its
+       transcript turn is dropped; and the page speaks the same line (repeat), heard from its first word.
+   Until the opening is settled (for a respoken one, until its speak_started) the session reports audible false, so
+   Ask's Send stays held and nothing is sent over the top of it. Each wait is bounded: OPENING_WAIT_MS for CONNECTED
+   and for the cut opening to stop, RESPOKEN_START_MS for the respoken line to start. */
+const OPENING_WAIT_MS = 30000;
+const CUT_DRAIN_MS = 800;
+const RESPOKEN_START_MS = 5000;
+
+// Resolves true once cond() holds, false at boundMs. Polled: the conditions are the SDK's state and our own flags.
+function waitUntil(cond, boundMs) {
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const tick = () => {
+      if (cond()) return resolve(true);
+      if (Date.now() - t0 >= boundMs) return resolve(false);
+      setTimeout(tick, 50);
+    };
+    tick();
+  });
+}
+
 /* POSTs the page's request body to the token Lambda and returns the whole answer, not just the
    token: read mode also reports whether the script was refused and what the avatar should say
    instead. An error carrying a message the Lambda wrote is marked fromServer, so a controller can
@@ -62,6 +95,8 @@ export async function fetchToken(request, tokenUrl = TOKEN_URL) {
      request          () => the token request body for this start
      sessionConfig    second argument to new LiveAvatarSession (avatar-config.js holds both pages')
      tokenUrl         override for the Lambda URL
+     opening          the line the server speaks first on its own (Ask: ASK_OPENING), or null when there is none
+                      (Read). With it, the opening is heard from its first word (see "The opening" above).
 
    callbacks (all optional):
      onState({ live, busy, speaking })   every time any of the three changes
@@ -84,8 +119,11 @@ export async function fetchToken(request, tokenUrl = TOKEN_URL) {
      onSound(state)                      "on" or "blocked": playback was checked at stream ready, or the
                                          visitor's tap turned it on. While blocked the stage shows the
                                          "Tap to turn on sound" control; the page says so in its status.
+     onOpening(how)                      the opening was settled: "heard" (it starts with the sound on) or
+                                         "respoken" (it started unheard, was cut and is spoken again)
 
-   onState also carries audible: true once playback is known to be on for the live session. */
+   onState also carries audible: true once playback is known to be on for the live session (and, with an opening,
+   once the opening is settled). */
 export function createAvatarSession(options) {
   const {
     video,
@@ -108,6 +146,8 @@ export function createAvatarSession(options) {
     onUserTurn = () => {},
     onAvatarTurn = () => {},
     onSound = () => {},
+    opening = null,
+    onOpening = () => {},
   } = options;
 
   let session = null;      // the live LiveAvatarSession, or null
@@ -119,6 +159,12 @@ export function createAvatarSession(options) {
   let audioWaiters = [];   // whenAudible() calls waiting on the check or on the tap
   let soundButton = null;  // the "Tap to turn on sound" control, made the first time it is needed
   let unlockContext = null; // the AudioContext the click resumes
+  // The opening, per session.
+  let held = false;          // the stage's output is held at volume 0
+  let pending = false;       // the opening is not settled yet: the session is not reported audible
+  let firstSpeech = "none";  // the session's first avatar utterance: "none" yet, "heard", or "unheard"
+  let settling = false;      // the unheard opening is being cut and spoken again
+  let dropTurn = false;      // drop the cut opening's transcript turn (until the spoken-again one starts)
 
   // Every start, stop and restart runs through this queue, one at a time, so a selector change
   // during a connect can never leave two sessions alive.
@@ -133,7 +179,67 @@ export function createAvatarSession(options) {
   // live is passed rather than derived: stop() reports the live controls while it is tearing down,
   // after it has already released the session.
   function emit(live) {
-    onState({ live, busy, speaking, audible: live && audio === "on" });
+    onState({ live, busy, speaking, audible: live && audio === "on" && !pending });
+  }
+
+  function holdOutput(on) {
+    held = on;
+    try { video.volume = on ? 0 : 1; } catch { /* an element without volume */ }
+  }
+
+  // Stream ready, with an opening: hold the output until the sound is on (see "The opening" above).
+  function holdForOpening() {
+    if (!opening || audio === "on" || firstSpeech === "heard") return;
+    holdOutput(true);
+    pending = true;
+  }
+
+  // avatar.speak_started: was the session's first utterance heard from its first word? Only if playback was on (and
+  // the opening settled) when it started.
+  function noteSpeechStart(s) {
+    if (session !== s) return;
+    if (firstSpeech === "none") {
+      firstSpeech = audio === "on" && !pending ? "heard" : "unheard";
+      if (firstSpeech === "unheard" && opening) {
+        dropTurn = true;
+        console.info(`[audio] the avatar started speaking before the sound was on (playback ${audio})`);
+      }
+    } else if (settling) {
+      dropTurn = false;   // the opening, spoken again: its turn is the one to keep
+    }
+  }
+
+  // Playback is on: settle the opening (see "The opening" above). Runs once per session.
+  async function settleOpening(s) {
+    if (!pending || settling || session !== s) return;
+    if (firstSpeech !== "unheard") {
+      holdOutput(false);
+      pending = false;
+      emit(true);
+      console.info("[audio] opening heard: the sound was on before it started");
+      onOpening("heard");
+      return;
+    }
+    settling = true;
+    const gone = () => session !== s;
+    await waitUntil(() => gone() || s.state === SessionState.CONNECTED, OPENING_WAIT_MS);
+    if (gone()) return;
+    if (speaking) {
+      try { s.interrupt(); } catch (err) { console.warn("interrupt failed", err); }
+      await waitUntil(() => gone() || !speaking, OPENING_WAIT_MS);
+      // The cut's last audio still arrives after its speak_ended (seen: a loud block 70 ms after it); let it play out
+      // at volume 0. The respoken line cannot start before it is sent, so this costs it nothing.
+      await waitUntil(gone, CUT_DRAIN_MS);
+      if (gone()) return;
+    }
+    holdOutput(false);
+    console.info("[audio] opening started before the sound was on: cut, spoken again");
+    send("repeat", opening);
+    await waitUntil(() => gone() || speaking, RESPOKEN_START_MS);
+    if (gone()) return;
+    pending = false;
+    emit(true);
+    onOpening("respoken");
   }
 
   /* Inside the click, before any await: resume an AudioContext with a one-sample silent buffer (what unlocks Web
@@ -175,6 +281,7 @@ export function createAvatarSession(options) {
     if (state === "blocked" && was !== "blocked") showSoundButton();
     if (state === "on") settleAudio("on");
     if (state !== was) { emit(true); onSound(state); }
+    if (state === "on") settleOpening(s);
   }
 
   // The stream is attached: did the voice get to play? The element's own play() answers for the element (a
@@ -233,6 +340,11 @@ export function createAvatarSession(options) {
     audioCheck = null;
     if (soundButton) soundButton.hidden = true;
     settleAudio("ended");
+    if (held) holdOutput(false);
+    pending = false;
+    firstSpeech = "none";
+    settling = false;
+    dropTurn = false;
   }
 
   function detach() {
@@ -245,7 +357,9 @@ export function createAvatarSession(options) {
 
   function wire(s) {
     s.on(SessionEvent.SESSION_STREAM_READY, () => {
+      holdForOpening();   // before the attach plays the stream, and again after (in case attach sets a volume)
       s.attach(video);
+      if (held) holdOutput(true);
       checkAudio(s);   // starts before onStreamReady, so a whenAudible() from there waits on its answer
       onStreamReady();
     });
@@ -288,11 +402,19 @@ export function createAvatarSession(options) {
 
     s.on(AgentEventsEnum.USER_SPEAK_STARTED, () => onUserSpeakStarted());
     s.on(AgentEventsEnum.USER_SPEAK_ENDED, () => onUserSpeakEnded());
-    s.on(AgentEventsEnum.AVATAR_SPEAK_STARTED, () => { speaking = true; emit(true); onSpeakStarted(); });
-    s.on(AgentEventsEnum.AVATAR_SPEAK_ENDED, () => { speaking = false; emit(true); onSpeakEnded(); });
+    s.on(AgentEventsEnum.AVATAR_SPEAK_STARTED, () => {
+      noteSpeechStart(s);
+      speaking = true; emit(true); onSpeakStarted();
+    });
+    s.on(AgentEventsEnum.AVATAR_SPEAK_ENDED, () => {
+      speaking = false; emit(true); onSpeakEnded();
+    });
 
     s.on(AgentEventsEnum.USER_TRANSCRIPTION, (e) => onUserTurn(e.text));
-    s.on(AgentEventsEnum.AVATAR_TRANSCRIPTION, (e) => onAvatarTurn(e.text));
+    s.on(AgentEventsEnum.AVATAR_TRANSCRIPTION, (e) => {
+      if (dropTurn) { dropTurn = false; console.info("[audio] the cut opening's transcript turn is dropped"); return; }
+      onAvatarTurn(e.text);
+    });
   }
 
   async function start() {
@@ -418,7 +540,7 @@ export function createAvatarSession(options) {
     },
 
     isLive: () => session !== null,
-    isAudible: () => session !== null && audio === "on",
+    isAudible: () => session !== null && audio === "on" && !pending,
     isBusy: () => busy,
     isSpeaking: () => speaking,
   };

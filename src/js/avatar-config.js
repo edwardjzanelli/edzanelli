@@ -26,3 +26,9 @@ export function serverMessage(err) {
    SOUND_WAIT_MS, the session ends with soundOffMessage, naming the page's own button. */
 export const SOUND_BLOCKED_STATUS = "Sound is off in this browser. Tap to turn on sound.";
 export const soundOffMessage = (button) => `Sound stayed off, so the avatar did not speak. Press ${button} to try again.`;
+
+/* Ask's opening line, word for word what LiveAvatar context 430a8177 (lambda/session-token/config.json context_id)
+   holds as opening_text, and prompts/ask-ed.txt under OPENING INTRO (a test pins the two). The server speaks it on
+   its own when the session starts; when that start is not heard, avatar-session.js cuts it and the page speaks this
+   line again with the sound on. Change it in all three places together. */
+export const ASK_OPENING = "Hi, I'm Ed's AI avatar. Ask me anything, or ask about Ed's experience and what he has built.";
