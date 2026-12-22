@@ -16,7 +16,7 @@ process.env.ALLOWED_ORIGINS = "https://edzanelli.com";
 
 registerVendoredSeniorMinder();
 const { SentimentAnalyzer } = await import(vendored("packages/voice/src/SentimentAnalyzer.js"));
-const { handler } = await import("../index.mjs");
+const { handler, OPENAI_MODEL } = await import("../index.mjs");
 const REQUEST = JSON.parse(readFileSync(new URL("../sentiment-request.json", import.meta.url), "utf8"));
 const FIELDS = ["polarity_score", "subjectivity_score", "magnitude", "dominant_emotion"];
 
@@ -64,7 +64,7 @@ const sentiment = (transcript, origin = "https://edzanelli.com") => handler({
 const stored = (result) => FIELDS.map((f) => result?.[f] ?? null);
 const storedFromLambda = (res) => (res.statusCode === 200 ? stored(JSON.parse(res.body)) : stored(null));
 
-test("the prompt sent is the vendored analyzer's prompt, byte for byte, with its model and max_tokens", async () => {
+test("the prompt sent is the vendored analyzer's prompt, byte for byte, with its model and token budget", async () => {
   const transcripts = [
     "It was the best of times, it was the worst of times.",
     "   leading and trailing space is trimmed, as the analyzer trims it   ",
@@ -79,11 +79,15 @@ test("the prompt sent is the vendored analyzer's prompt, byte for byte, with its
     assert.equal(calls[0].url, "https://api.openai.com/v1/chat/completions");
     assert.deepEqual(calls[0].body.messages, [{ role: "user", content: asked[0].prompt }], "the one user message is the analyzer's prompt");
     assert.equal(Buffer.compare(Buffer.from(calls[0].body.messages[0].content), Buffer.from(asked[0].prompt)), 0, "byte for byte");
-    assert.equal(calls[0].body.max_tokens, asked[0].options.maxTokens);
-    assert.equal(calls[0].body.model, "gpt-4o-mini");
+    // gpt-6 reads the budget as max_completion_tokens and takes temperature 0 only with reasoning_effort "none",
+    // which is the body SeniorMinder's chatCompletionBody sends for the same analyzer call.
+    assert.equal(calls[0].body.max_completion_tokens, asked[0].options.maxTokens);
+    assert.equal(calls[0].body.model, "gpt-6-luna");
+    assert.equal(calls[0].body.reasoning_effort, "none");
     assert.equal(calls[0].body.temperature, asked[0].options.temperature, "the analyzer's temperature");
     assert.equal(calls[0].body.temperature, 0, "temperature 0, as SeniorMinder asks for");
-    assert.deepEqual(Object.keys(calls[0].body).sort(), ["max_tokens", "messages", "model", "temperature"], "nothing the analyzer does not ask for");
+    assert.deepEqual(Object.keys(calls[0].body).sort(), ["max_completion_tokens", "messages", "model", "reasoning_effort", "temperature"],
+      "nothing the analyzer does not ask for, in gpt-6's parameter names");
   }
 });
 
@@ -219,4 +223,12 @@ test("the sentiment action needs no LiveAvatar key and mints nothing", async () 
   } finally {
     process.env.LIVEAVATAR_API_KEY = "live-key";
   }
+});
+
+test("the synced sentiment model is SeniorMinder's, and the same model the Lambda moderates with", () => {
+  // sentiment-request.json is written by the sync from SeniorMinder's OPENAI_MODEL. If SeniorMinder moves to another
+  // model, this goes red until OPENAI_MODEL here is moved with it (or the split is made on purpose).
+  assert.equal(REQUEST.model, "gpt-6-luna");
+  assert.equal(REQUEST.model, OPENAI_MODEL);
+  assert.match(REQUEST.source.model, /LLMService\.js \(OPENAI_MODEL/);
 });

@@ -27,6 +27,8 @@
 //    The prompt, max_tokens, temperature and the word floor come from running the vendored analyzer itself against a stand-in
 //    LLM service that records what it is asked. The model is not in the analyzer: SchedulerInit.js builds its
 //    LLM service with an OpenAIProvider, and the sync reads that model from SchedulerInit.js at the same commit.
+//    Since SeniorMinder llm-luna-a (2026-12-21) SchedulerInit.js passes OPENAI_MODEL, imported from LLMService.js,
+//    rather than a literal; the sync then reads the constant's value from LLMService.js at the same commit.
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -47,6 +49,7 @@ const BUILD_SCRIPT = 'scripts/build-voice-browser.mjs';
 const BENCH = 'packages/voice/test/test-voice-browser-parity.js';
 const SENTIMENT = 'packages/voice/src/SentimentAnalyzer.js';
 const SCHEDULER = 'packages/orchestrator/src/scheduler/SchedulerInit.js';
+const LLM_SERVICE = 'packages/orchestrator/src/llm/LLMService.js';
 const PLACEHOLDER = '{{transcript}}';
 
 function fail(message) {
@@ -219,8 +222,21 @@ if (!Number.isFinite(options.temperature)) fail(`${SENTIMENT} no longer asks for
 
 const scheduler = execFileSync('git', ['cat-file', 'blob', `${commit}:${SCHEDULER}`], { cwd: FROM, encoding: 'utf8', maxBuffer: 64 << 20 });
 if (!/new SentimentAnalyzer\(\{ llmService: state\.llmService \}\)/.test(scheduler)) fail(`${SCHEDULER} no longer builds the SentimentAnalyzer on state.llmService`);
-const models = [...scheduler.matchAll(/new OpenAIProvider\(\{ model: '([^']+)' \}\)/g)].map((m) => m[1]);
-if (models.length !== 1) fail(`expected one OpenAIProvider model in ${SCHEDULER}, found ${models.length}`);
+// The provider's model: a literal, or OPENAI_MODEL imported from LLMService.js and read there.
+const providers = [...scheduler.matchAll(/new OpenAIProvider\(\{ model: ('([^']+)'|OPENAI_MODEL) \}\)/g)];
+if (providers.length !== 1) fail(`expected one OpenAIProvider model in ${SCHEDULER}, found ${providers.length}`);
+let modelSource = SCHEDULER;
+const models = [];
+if (providers[0][2]) {
+    models.push(providers[0][2]);
+} else {
+    if (!/import \{[^}]*\bOPENAI_MODEL\b[^}]*\} from '\.\.\/llm\/LLMService\.js'/.test(scheduler)) fail(`${SCHEDULER} uses OPENAI_MODEL but does not import it from ${LLM_SERVICE}`);
+    const llm = execFileSync('git', ['cat-file', 'blob', `${commit}:${LLM_SERVICE}`], { cwd: FROM, encoding: 'utf8', maxBuffer: 64 << 20 });
+    const defined = [...llm.matchAll(/^export const OPENAI_MODEL = '([^']+)';/gm)].map((m) => m[1]);
+    if (defined.length !== 1) fail(`expected one OPENAI_MODEL in ${LLM_SERVICE}, found ${defined.length}`);
+    models.push(defined[0]);
+    modelSource = `${LLM_SERVICE} (OPENAI_MODEL, as ${SCHEDULER} builds its OpenAIProvider)`;
+}
 
 writeFileSync(path.join(LAMBDA, 'sentiment-prompt.txt'), prompt.replace(marker, PLACEHOLDER));
 writeFileSync(path.join(LAMBDA, 'sentiment-request.json'), JSON.stringify({
@@ -230,7 +246,7 @@ writeFileSync(path.join(LAMBDA, 'sentiment-request.json'), JSON.stringify({
     temperature: options.temperature,
     min_words: minWords,
     placeholder: PLACEHOLDER,
-    source: { commit, prompt_and_max_tokens_and_min_words: SENTIMENT, model: SCHEDULER },
+    source: { commit, prompt_and_max_tokens_and_min_words: SENTIMENT, model: modelSource },
 }, null, 2) + '\n');
 
 console.log(`vendored ${files.length} files from SeniorMinder ${commit} into ${posix(path.relative(SITE, VENDOR))}/`);

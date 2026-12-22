@@ -103,10 +103,17 @@ Going live: `aws lambda update-function-configuration --function-name askEdSessi
 `aws lambda delete-function-url-config --function-name askEdSessionToken`. The page then shows the unavailable state; nothing else breaks.
 
 ## Moderation (read mode only)
-Before a read token is minted, the script is sent to OpenAI (`gpt-4o-mini`, `temperature` 0, a
-JSON-object response) with `moderation-policy.txt` as the system message and the script as the user
-message. The answer is `{"allowed": true}` or `{"allowed": false, "reason": "<phrase>"}`, and the
-reason completes the sentence the visitor sees.
+Before a read token is minted, the script is sent to OpenAI (`OPENAI_MODEL` in `index.mjs`, `gpt-6-luna`
+since 2026-12-21; `temperature` 0 with `reasoning_effort` "none", a JSON-object response) with
+`moderation-policy.txt` as the system message and the script as the user message. Every OpenAI request body
+is built by `chatCompletionBody` in `index.mjs`, which sends the gpt-6 generation's parameter names.
+`node scripts/moderation-compare.mjs` puts every policy case to the new and the outgoing model through
+`moderate()` itself. The answer is `{"allowed": true, "profanities": [...]}` or
+`{"allowed": false, "reason": "<phrase>", "profanities": [...]}`, and the reason completes the sentence the visitor
+sees. Two things are not left to the model, because gpt-6-luna got them wrong in that comparison (2026-12-21): an
+echoed lead-in on the reason ("I'm unable to say that because it is ...") and a final period are taken off, and
+the "more than two profanities" rule is counted in code, from the words the model lists, every occurrence of each
+in the script.
 
 - Refused: `200` with a token, `refused: true`, and `message` set to
   `"I'm sorry, but I'm unable to say that because it is <reason>."` The avatar says that message

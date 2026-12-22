@@ -17,6 +17,104 @@ import { decodeWav } from '@seniorminder/common/WavDecoder';
 import { resolveWhisperModel } from '@seniorminder/device';
 
 /**
+ * ══ r338-a item 5 — THE WHISPER SESSIONS RAN WITH ONNX RUNTIME'S MEMORY ARENA ON (prod1 2026-12-18) ═══════════════════════
+ * prod1's second reader (the listener-ear child, Xenova/whisper-base.en) was ready at ~495 MB, past 1300 MB ~40 s later,
+ * and recycled "with nothing pending" ~every 40 s, its V8 heap ~18-30 MB and external ~50 MB (twice 466 MB, RSS 1714 MB).
+ * MEASURED on the desk with the same model (temp probes, r338-a report): ready 464 MB; the FIRST ENCODER RUN takes RSS
+ * to 1322 MB and the second peaks at 1713 MB; the ~20 decoder steps after it add nothing; after it ~700 MB stays resident
+ * for the life of the process, with external back at ~100 MB and a forced GC changing nothing. That 700 MB is ONNX
+ * Runtime's CPU memory ARENA: it keeps the largest blocks the 30 s encoder ever needed. The encoder session alone,
+ * loaded from its file: arena ON 1172 MB after the first run, arena OFF 489 MB, flat over runs.
+ *
+ * Why the arena was on: this file passed `session_options` to `pipeline()`, and @xenova/transformers 2.17.2 drops them
+ * (models.js constructSession: `InferenceSession.create(buffer, { executionProviders })`); and onnxruntime-node 1.14
+ * IGNORES every session option when a model is created from a BUFFER — the native buffer path never parses them
+ * (measured: the encoder from its buffer with enableCpuMemArena:false is 1171 MB, the same as the default; from its
+ * path 488 MB; an executionProviders entry 'wasm' is accepted from a buffer and refused from a path, so nothing at all
+ * is read there). Options merged into a buffer create are therefore not enough.
+ *
+ * THE FIX, at the one site every Whisper session is made: installWhisperSessionOptions wraps InferenceSession.create;
+ * a create from a buffer whose bytes are a model file in a registered onnx directory (the pipeline's own cache, byte for
+ * byte) is made FROM THAT FILE'S PATH, with WHISPER_SESSION_OPTIONS (arena OFF, memory pattern OFF) and the 'cpu'
+ * provider only, so ONNX Runtime reads them. A buffer that matches no file is created as before and said loudly.
+ *
+ * THE COST, measured on the desk: a decode is slower with the arena off (the encoder's working blocks are allocated
+ * fresh each run: encoder alone 1.15 s → 1.65 s; 120 whisper-base decodes 2.6 s → 3.9 s each). The arena off for the
+ * encoder alone (decoder on) bought no speed back (3.5 s) and kept 240 MB more, so every session runs with it off.
+ */
+export const WHISPER_SESSION_OPTIONS = Object.freeze({
+    enableCpuMemArena: false,
+    enableMemPattern: false,
+    executionMode: 'sequential',
+    graphOptimizationLevel: 'all',
+    logSeverityLevel: 3,
+    logVerbosityLevel: 0,
+});
+
+const _whisperOnnxDirs = new Set();
+/** The onnx directory of a model this process loads (the pipeline's cache); buffers are matched against its files. */
+export function registerWhisperOnnxDir(dir) { if (dir) _whisperOnnxDirs.add(path.resolve(dir)); }
+
+/**
+ * The model file holding exactly these bytes, in one of `dirs`, or null. Size first, then every byte. Never throws.
+ * @param {Uint8Array} bytes
+ */
+export function whisperModelFileForBuffer(bytes, dirs = _whisperOnnxDirs, fsImpl = fs) {
+    if (!(bytes instanceof Uint8Array) || !bytes.byteLength) return null;
+    const want = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (const d of dirs) {
+        let names = [];
+        try { names = fsImpl.readdirSync(d).filter((n) => n.endsWith('.onnx')); } catch { continue; }
+        for (const n of names) {
+            const p = path.join(d, n);
+            try {
+                if (fsImpl.statSync(p).size !== bytes.byteLength) continue;
+                if (Buffer.compare(fsImpl.readFileSync(p), want) === 0) return p;
+            } catch { /* unreadable: not this one */ }
+        }
+    }
+    return null;
+}
+
+/**
+ * Wrap `InferenceSession.create` so every Whisper session is made from its FILE with `opts` (onnxruntime-node 1.14
+ * reads no option from a buffer). The caller's executionProviders keep only 'cpu' (the path parser refuses 'wasm').
+ * Idempotent: a second install on the same class is a no-op. Returns true when the wrap is in place.
+ * @param {{create: Function}} InferenceSession
+ * @param {object} [opts]
+ * @param {{resolve?: Function, log?: Function}} [o]
+ */
+export function installWhisperSessionOptions(InferenceSession, opts = WHISPER_SESSION_OPTIONS, { resolve = (b) => whisperModelFileForBuffer(b), log = null } = {}) {
+    if (!InferenceSession || typeof InferenceSession.create !== 'function') return false;
+    if (InferenceSession.create.__smWhisperOptions) return true;
+    const orig = InferenceSession.create.bind(InferenceSession);
+    const say = (m) => { try { log?.(m); } catch { /* a log never stops a session */ } };
+    const wrapped = (arg0, arg1, arg2, arg3) => {
+        // create(path|Uint8Array, options) or create(arrayBuffer, byteOffset, byteLength, options)
+        const ranged = typeof arg1 === 'number';
+        const callerOpts = (ranged ? arg3 : arg1) || {};
+        let file = typeof arg0 === 'string' ? arg0 : null;
+        if (!file) {
+            const bytes = arg0 instanceof Uint8Array ? arg0
+                : arg0 instanceof ArrayBuffer ? new Uint8Array(arg0, ranged ? arg1 : 0, ranged && typeof arg2 === 'number' ? arg2 : undefined) : null;
+            file = bytes ? resolve(bytes) : null;
+            if (!file) say(`[whisper-session] a model buffer (${bytes?.byteLength ?? '?'} bytes) matches no file in the registered onnx directories — created from the buffer: ONNX Runtime defaults apply (arena ON)`);
+        }
+        if (file) {
+            const eps = (callerOpts.executionProviders || []).filter((e) => (typeof e === 'string' ? e : e?.name) === 'cpu');
+            const o = opts;
+            say(`[whisper-session] ${path.basename(file)} created from its file: arena ${o.enableCpuMemArena === false ? 'OFF' : 'ON'}, memory pattern ${o.enableMemPattern === false ? 'OFF' : 'ON'}`);
+            return orig(file, { ...o, ...callerOpts, executionProviders: eps.length ? eps : ['cpu'] });
+        }
+        if (ranged) return orig(arg0, arg1, arg2, { ...opts, ...callerOpts });
+        return orig(arg0, { ...opts, ...callerOpts });
+    };
+    wrapped.__smWhisperOptions = opts;
+    InferenceSession.create = wrapped;
+    return true;
+}
+
+/**
  * r305-a round 2, item 7 (Ed 2026-11-25) — the Whisper files a quantized pipeline loaded: <cacheDir>/<modelId>/onnx/*_quantized.onnx
  * (transformers.js reads the quantized encoder and merged decoder when quantized: true). Reads the directory; never throws.
  * @returns {{modelId: string, dir: string, files: string[]}}
@@ -368,6 +466,19 @@ export class SpeechTranscriber {
                 AppLogger.info(MODULE_NAME, 'initialize',
                     `[whisper-cache] ${env.cacheDir} — ${_cache.why}`);
 
+                // r338-a item 5 — every Whisper session is made from its FILE with WHISPER_SESSION_OPTIONS (arena OFF):
+                // transformers.js 2.17.2 drops `session_options` and onnxruntime-node 1.14 reads none from a buffer.
+                try {
+                    registerWhisperOnnxDir(path.join(env.cacheDir, this.modelId, 'onnx'));
+                    const ortMod = await import('onnxruntime-node');
+                    const ort = ortMod.default ?? ortMod;
+                    const ok = installWhisperSessionOptions(ort?.InferenceSession, WHISPER_SESSION_OPTIONS,
+                        { log: (m) => AppLogger.info(MODULE_NAME, 'initialize', m) });
+                    if (!ok) AppLogger.warn(MODULE_NAME, 'initialize', '[whisper-session] onnxruntime-node InferenceSession not found — ONNX Runtime defaults apply (arena ON)');
+                } catch (e) {
+                    AppLogger.warn(MODULE_NAME, 'initialize', `[whisper-session] could not install the session options: ${e?.message ?? e} — ONNX Runtime defaults apply (arena ON)`);
+                }
+
                 // Disable remote model loading after first download (optional)
                 // env.allowRemoteModels = true;
 
@@ -378,12 +489,8 @@ export class SpeechTranscriber {
                     {
                         // Use quantized model for speed
                         quantized: true,
-                        // This silences the "Removing initializer" graph optimization warnings
-                        session_options: {
-                            logSeverityLevel: 3,
-                            logVerbosityLevel: 0,
-                            graph_optimization_level: 'all'
-                        }
+                        // r338-a: no `session_options` here — transformers.js 2.17.2 ignores them. The sessions are made
+                        // from their files with WHISPER_SESSION_OPTIONS by the InferenceSession.create wrap above.
                     }
                 );
 

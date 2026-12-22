@@ -233,6 +233,27 @@ test("nothing is spoken straight from onConnected any more", () => {
   assert.doesNotMatch(onConnected[0], /avatar\.repeat\(/, "the send must go through the readiness gate");
 });
 
+test("on SDK 0.0.23 readiness and the receipt still come from the same events", () => {
+  // 0.0.23 renamed none of them (test/avatar-sdk.test.mjs checks the values against the installed SDK); this pins
+  // that the session module still routes each one to the callback the Read page's rules hang on.
+  const SESSION_JS = readFileSync(new URL("../src/js/avatar-session.js", import.meta.url), "utf8");
+  assert.match(SESSION_JS, /s\.on\(SessionEvent\.SESSION_STREAM_READY, \(\) => \{[^}]*onStreamReady\(\);/);
+  assert.match(SESSION_JS, /s\.on\(AgentEventsEnum\.AVATAR_SPEAK_STARTED, \(\) => \{[^}]*onSpeakStarted\(\);/);
+  assert.match(SESSION_JS, /s\.on\(AgentEventsEnum\.AVATAR_SPEAK_ENDED, \(\) => \{[^}]*onSpeakEnded\(\);/);
+  // And the Read page's halves: the stream wait settles on onStreamReady, the receipt on onSpeakStarted.
+  assert.match(READ_JS, /onStreamReady: \(\) => \{[\s\S]*?pendingStreamReady\(false\)/);
+  assert.match(READ_JS, /onSpeakStarted: \(\) => \{[\s\S]*?pendingSpeakStart\(true\)/);
+  assert.match(READ_JS, /await pause\(READY_SETTLE_MS\)/, "the 500 ms settle after the stream is ready");
+});
+
+test("a failed start leaves nothing for the next Go to trip on", () => {
+  // On 0.0.23 a start() can also reject (stopped during the microphone step). The session module releases the
+  // button; the page only writes its status, and the next Go resets every piece of per-read state before it starts.
+  const failed = READ_JS.match(/onStartFailed: \(err\) =>[\s\S]*?\),\n/);
+  assert.ok(failed, "onStartFailed must exist");
+  assert.doesNotMatch(failed[0], /stopRequested = |generation|queueStart/, "it reports; it does not change read state");
+});
+
 test("an allowed script is what gets spoken", () => {
   assert.equal(textToSpeak({ script: "Read this.", refused: false, message: undefined }), "Read this.");
 });

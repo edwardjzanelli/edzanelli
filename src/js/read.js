@@ -2,8 +2,8 @@
 
    The token is FULL with no context and no LLM, which is the only shape that both carries the
    vendor voice and leaves the avatar unable to say anything of its own; see the Lambda's README
-   for why LITE cannot do this. The session opens with voiceChat off, so the microphone is never
-   requested and nothing the visitor says is heard, transcribed or answered.
+   for why LITE cannot do this. The session opens with voice chat's autoStart off (READ_SESSION_CONFIG), so
+   the microphone is never requested and nothing the visitor says is heard, transcribed or answered.
 
    Nothing here escapes or rewrites the script; repeat() takes plain text. The session is stopped as
    soon as the last line is spoken, because an open session bills at 2 credits a minute either way.
@@ -15,7 +15,8 @@
    can land before the avatar's tracks are subscribed, and a speak_text sent that early is a race
    the server can lose silently. The first line waits for SESSION_STREAM_READY instead. */
 
-import { createAvatarSession } from "./avatar-session.js";
+import { createAvatarSession, SOUND_WAIT_MS } from "./avatar-session.js";
+import { READ_SESSION_CONFIG, serverMessage, SOUND_BLOCKED_STATUS, soundOffMessage } from "./avatar-config.js";
 import {
   buttonState,
   estimateMs,
@@ -248,6 +249,20 @@ async function readScript(text) {
   await pause(READY_SETTLE_MS);
   if (run !== generation || !avatar.isLive()) return;
 
+  // Never into silence: if the browser still blocks playback, the read waits behind the stage's "Tap to turn on
+  // sound" for SOUND_WAIT_MS at most, then fails with a line the visitor can see.
+  const sound = await avatar.whenAudible(SOUND_WAIT_MS);
+  if (run !== generation) return;
+  if (sound === "timeout") {
+    log("sound stayed off", `${SOUND_WAIT_MS / 1000} s; nothing sent`);
+    cancelRead();
+    finish(soundOffMessage("Go"));
+    return;
+  }
+  if (sound !== "on" && sound !== "unchecked") return;   // "ended": the session is already gone
+  if (sound === "on" && avatar.isLive()) setStatus(statusLine("Reading"));
+  if (!avatar.isLive()) return;
+
   // Both bounds are sized per chunk: the chunk's own speech for the speak_ended wait, and
   // everything still unsaid for the hang guard, which is re-armed as each chunk goes out.
   const chunks = splitScript(text);
@@ -295,8 +310,9 @@ let speed = 1;   // the cadence it was started at, which is what the waits are s
 
 const avatar = createAvatarSession({
   video: el.video,
-  // No microphone: this page only speaks. voiceChat false is what stops the SDK starting one.
-  sessionConfig: { voiceChat: false },
+  // No microphone: this page only speaks. On SDK 0.0.23 a plain voiceChat false still opens it; autoStart
+  // false is what stops the SDK starting voice chat (avatar-config.js).
+  sessionConfig: READ_SESSION_CONFIG,
   request: selection,
   onState: setControls,
   onStatus: setStatus,
@@ -325,9 +341,16 @@ const avatar = createAvatarSession({
     // never what goes out: the refusal takes its place, down this same path.
     readScript(textToSpeak({ script, refused, message: refusalMessage }));
   },
-  // The Lambda's refusals are written for the visitor, so they are shown word for word.
-  onStartFailed: (err) => setStatus(err.fromServer ? err.message : "The avatar is unavailable right now. " + (err.message || "")),
+  // A failed connect, including a start() the SDK rejected. The Lambda's refusals are written for the visitor,
+  // so they are shown word for word; any other error stays in the console. Stop pressed while connecting
+  // keeps its own word. The session module has already released the button.
+  onStartFailed: (err) => setStatus(stopRequested ? "Stopped"
+    : serverMessage(err) || "The avatar is unavailable right now. Try again."),
   onDisconnected: cancelRead,
+  onSound: (state) => {
+    log("sound", state);
+    if (state === "blocked") setStatus(SOUND_BLOCKED_STATUS);
+  },
   onSpeakStarted: () => {
     speakingNow = true;
     log("avatar.speak_started");

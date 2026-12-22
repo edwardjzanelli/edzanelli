@@ -1,12 +1,13 @@
 {
   "source": "SeniorMinder",
-  "commit": "514695e2bfd7635a8d3b8574564dc735ae15af50",
-  "date": "2026-12-10T05:46:08.728Z",
+  "commit": "1cd47742678dbbdfda4bfaeabcda3b98df377a64",
+  "date": "2026-12-21T22:04:51.760Z",
   "syncedBy": "scripts/sync-seniorminder-voice.mjs",
   "note": "Generated. Do not edit anything under vendor/seniorminder by hand; run the sync script again.",
   "benchNeeds": [
     "fs-extra",
-    "@xenova/transformers"
+    "@xenova/transformers",
+    "onnxruntime-node"
   ],
   "files": [
     {
@@ -95,11 +96,11 @@
     },
     {
       "path": "packages/voice/src/Pooling.js",
-      "sha256": "b1e35c67161a1e66578a008e4c0a6ef95edbd58616d78f53eaaa5b2a83baeafe"
+      "sha256": "d8e3f4fa1cb3c26237de83e5f4f42ccc04626224e3fce097009746b6fe843e55"
     },
     {
       "path": "packages/voice/src/ReliabilityFloors.js",
-      "sha256": "59e7bb528888130ff4be3a41c65dfcd6d3b106c17281015f1d57258b670d2a78"
+      "sha256": "051957818a52f855760d0dc7350a2b102ada372967d347249c531c6abc35e41d"
     },
     {
       "path": "packages/voice/src/SentimentAnalyzer.js",
@@ -111,11 +112,11 @@
     },
     {
       "path": "packages/voice/src/SpeechTranscriber.js",
-      "sha256": "d98c9bd06db33840c8015b9b1b25c17a6a7c1447f7b07ea11dff04cfcce0519e"
+      "sha256": "5a8fda6de3651e8fc7792174667250b9c43bf674b3477b3707507a525c415495"
     },
     {
       "path": "packages/voice/src/VoiceAnalyticsService.js",
-      "sha256": "c4fb276d6c5a51d52f0c98d9034c68be410519b0a3218f0a4a44e38a87252bb0"
+      "sha256": "078a3f09016bb46c8359a4f99becfdb33aac661e6debecd6a7ad00de52f2889e"
     },
     {
       "path": "packages/voice/src/WordCount.js",
