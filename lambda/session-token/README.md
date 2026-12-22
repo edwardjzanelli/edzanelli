@@ -2,7 +2,7 @@
 
 Mints LiveAvatar session tokens for the two avatar pages. Spec v1.2 sections 7, 8, 10.
 
-Files: `index.mjs` (handler), `config.json` (allow-lists and IDs), `moderation-policy.txt` (the rules a read script is held to, read at cold start), `sentiment-prompt.txt` and `sentiment-request.json` (SeniorMinder's sentiment prompt, model, max_tokens and word floor, written by `npm run sync:seniorminder-voice` and never edited by hand). All five must be in the deployment package. No dependencies; Node 20 has `fetch` built in.
+Files: `index.mjs` (handler), `config.json` (allow-lists and IDs), `moderation-policy.txt` (the rules a read script is held to, read at cold start), `sentiment-prompt.txt` and `sentiment-request.json` (SeniorMinder's sentiment prompt, model, max_tokens and word floor, written by `npm run sync:seniorminder-voice` and never edited by hand). All five must be in the deployment package. No dependencies; Node has `fetch` built in. Runtime: `nodejs24.x` (node24-a, 2026-12-22; it was `nodejs20.x`, and Node 20 reached end of life 2026-04-30).
 
 ## Request
 
@@ -79,7 +79,7 @@ aws iam attach-role-policy --role-name askEdTokenRole \
   --policy-arn arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
 
 aws lambda create-function --function-name askEdSessionToken \
-  --runtime nodejs20.x --handler index.handler --zip-file fileb://session-token.zip \
+  --runtime nodejs24.x --handler index.handler --zip-file fileb://session-token.zip \
   --role arn:aws:iam::<ACCOUNT_ID>:role/askEdTokenRole --timeout 15 \
   --environment "Variables={LIVEAVATAR_API_KEY=<key>,OPENAI_API_KEY=<key>,ALLOWED_ORIGINS=https://edzanelli.com,SANDBOX=1}"
 
