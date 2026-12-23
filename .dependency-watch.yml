@@ -1,5 +1,5 @@
 # .dependency-watch.yml for edzanelli.com, read by .github/workflows/dependency-watch.yml
-# (edwardjzanelli/dependency-watch@v0.3.0). State recorded at main 8c1a781 (2026-12-23).
+# (edwardjzanelli/dependency-watch@v0.3.1). State recorded at main 8c1a781 (2026-12-23).
 # The repo is PUBLIC: GitHub disables scheduled workflows in public repositories after 60 days
 # with no commits, so this install needs the stop alarm (HEARTBEAT_URL) more than any other.
 # An item marked "Ed to confirm" carries the read-only command or console page that answers it.

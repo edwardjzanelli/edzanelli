@@ -1,5 +1,5 @@
 # .github/workflows/dependency-watch.yml for edzanelli.com: map this repository's external dependencies
-# and email what needs attention (edwardjzanelli/dependency-watch, a private action; see its docs/installation.md).
+# and email what needs attention (edwardjzanelli/dependency-watch, a public action; see its docs/installation.md).
 # Read-only: it never opens a pull request, writes an issue or upgrades anything.
 # This repository is public: GitHub turns scheduled workflows off after 60 days without a commit.
 # HEARTBEAT_URL is what tells Ed when that happens; do not run this without it.
@@ -48,12 +48,12 @@ jobs:
           fi
 
       # A scheduled run checks out the default branch; a manual run checks out the branch picked in "Run workflow".
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         if: steps.when.outputs.run == 'true'
         with:
           persist-credentials: false
 
-      - uses: edwardjzanelli/dependency-watch@v0.3.0
+      - uses: edwardjzanelli/dependency-watch@v0.3.1
         if: steps.when.outputs.run == 'true'
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
