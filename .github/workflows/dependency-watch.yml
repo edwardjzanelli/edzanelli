@@ -1,0 +1,66 @@
+# .github/workflows/dependency-watch.yml for edzanelli.com: map this repository's external dependencies
+# and email what needs attention (edwardjzanelli/dependency-watch, a private action; see its docs/installation.md).
+# Read-only: it never opens a pull request, writes an issue or upgrades anything.
+# This repository is public: GitHub turns scheduled workflows off after 60 days without a commit.
+# HEARTBEAT_URL is what tells Ed when that happens; do not run this without it.
+#
+# 06:17 America/Los_Angeles, daily. GitHub's cron is UTC and has no time zone, so both UTC times are listed and
+# the first step keeps the one that is 06:17 Pacific today: 14:17 UTC under PST (UTC-8), 13:17 UTC under PDT
+# (UTC-7). It reads the schedule that fired, not the clock, so a run GitHub starts late still counts. The other
+# one stops at that step: no email, no heartbeat ping (the stop alarm expects one ping a day).
+
+name: dependency-watch
+
+on:
+  schedule:
+    - cron: '17 14 * * *'   # 06:17 PST (UTC-8)
+    - cron: '17 13 * * *'   # 06:17 PDT (UTC-7)
+  workflow_dispatch: {}      # "Run workflow", for the first run and for testing; always runs
+
+permissions:
+  contents: read             # read the checkout
+  issues: read               # read one-click decisions; the watcher never writes
+
+concurrency:
+  group: dependency-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 06:17 America/Los_Angeles only
+        id: when
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          FIRED: ${{ github.event.schedule }}
+        run: |
+          off=$(TZ=America/Los_Angeles date +%z)
+          want='17 14 * * *'
+          if [ "$off" = "-0700" ]; then want='17 13 * * *'; fi
+          if [ "$EVENT" != "schedule" ] || [ "$FIRED" = "$want" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "not today's 06:17 Pacific: '$FIRED' fired, Los Angeles is at UTC$off, so '$want' is the run"
+          fi
+
+      # A scheduled run checks out the default branch; a manual run checks out the branch picked in "Run workflow".
+      - uses: actions/checkout@v4
+        if: steps.when.outputs.run == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: edwardjzanelli/dependency-watch@v0.3.0
+        if: steps.when.outputs.run == 'true'
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          EMAIL_FROM: ${{ secrets.EMAIL_FROM }}
+          EMAIL_TO: ${{ secrets.EMAIL_TO }}
+          HEARTBEAT_URL: ${{ secrets.HEARTBEAT_URL }}
+          GITHUB_TOKEN: ${{ github.token }}

@@ -1,0 +1,68 @@
+# .dependency-watch.yml for edzanelli.com, read by .github/workflows/dependency-watch.yml
+# (edwardjzanelli/dependency-watch@v0.3.0). State recorded at main 8c1a781 (2026-12-23).
+# The repo is PUBLIC: GitHub disables scheduled workflows in public repositories after 60 days
+# with no commits, so this install needs the stop alarm (HEARTBEAT_URL) more than any other.
+# An item marked "Ed to confirm" carries the read-only command or console page that answers it.
+
+version: 1
+
+# Code that ships. package.json lists every package under devDependencies, but esbuild bundles the
+# LiveAvatar SDK (build/sdk-entry.js) into website/js/vendor/liveavatar.esm.js, which the Ask and
+# Read pages load through src/js/avatar-session.js; the site serves src/js as written; the token
+# Lambda runs index.mjs. Whatever these reach is production.
+ships:
+  - "src/js/*.js"                       # the site's scripts
+  - build/sdk-entry.js                  # the SDK bundle's entry (npm run build:sdk)
+  - lambda/session-token/index.mjs      # the token Lambda's handler
+
+schedule:
+  full-map-day: monday
+  timezone: America/Los_Angeles   # "today" and the weekday are Pacific; the workflow runs at 06:17 Pacific
+
+runtimes:
+  - name: Token Lambda runtime (lambda/session-token)
+    id: lambda:session-token
+    version: nodejs24.x    # confirmed by Ed in the Lambda console on 2026-12-22
+    endoflife: aws-lambda/nodejs24.x
+    confirm: "aws lambda list-functions --region us-west-1 --query \"Functions[].[FunctionName,Runtime]\" --output table (or Lambda console > the token function > Runtime settings)"
+  - name: Node.js in the Amplify build
+    id: runtime:node-amplify
+    version: 24.24.0       # amplify.yml preBuild: nvm install 24.24.0, nvm use 24.24.0, and a v24 check
+    endoflife: nodejs/24
+    confirm: "Amplify console > edzanelli.com > the latest build > Build > preBuild log: the node --version line amplify.yml prints"
+
+os-images:
+  - name: Amplify build image
+    id: os:amplify-build-image
+    version: "2023 (Amazon Linux 2023, Amplify default image)"
+    endoflife: amazon-linux/2023
+    confirm: "Amplify console > edzanelli.com > Hosting > Build settings > Build image settings; the preBuild log prints PRETTY_NAME"
+
+services:
+  - name: LiveAvatar API
+    id: service:liveavatar
+    version: v1
+    hosts: [api.liveavatar.com]
+  - name: LiveAvatar LLM configuration "openai" (4625e458)
+    id: service:liveavatar-llm-openai
+    version: 4625e458-246b-4a1c-a37d-37faec5e282b
+    model: gpt-6-luna
+    provider: openai
+    confirm: "LiveAvatar dashboard > LLM configurations > Ask Ed OpenAI: model"
+  - name: LiveAvatar LLM configuration "claude" (29022f7a)
+    id: service:liveavatar-llm-claude
+    version: 29022f7a-2c5f-4635-8e7b-7f6576a501d8
+    model: claude-sonnet-4-6   # from tools/liveavatar-llms.mjs; Ed to confirm the configuration still uses it
+    provider: anthropic
+    confirm: "LiveAvatar dashboard > LLM configurations > Ask Ed Claude: model"
+  - name: LiveAvatar LLM configuration "gemini" (b53ba5f5)
+    id: service:liveavatar-llm-gemini
+    version: b53ba5f5-7107-4629-97d1-f39987a86f25
+    model: gemini-3.5-flash-lite   # from tools/liveavatar-llms.mjs; Ed to confirm
+    provider: google
+    confirm: "LiveAvatar dashboard > LLM configurations > Ask Ed Gemini: model"
+
+decisions:
+  - skip: "@heygen/liveavatar-web-sdk"
+    until: 0.0.24
+    reason: Ed decided to skip SDK 0.0.24; stay on 0.0.23 until a newer release is out (as in SeniorMinder)
