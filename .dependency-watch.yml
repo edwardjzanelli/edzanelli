@@ -66,3 +66,9 @@ decisions:
   - skip: "@heygen/liveavatar-web-sdk"
     until: 0.0.24
     reason: Ed decided to skip SDK 0.0.24; stay on 0.0.23 until a newer release is out (as in SeniorMinder)
+  - wait: "@bufbuild/protobuf"
+    until: 2027-03-31
+    reason: inside the LiveAvatar SDK, whose LiveKit pins ^1.10.0 and the fixes are in 2.x; only the avatar vendor's server can send it a message
+    accept:
+      - GHSA-x34h-hq2r-68p4 medium
+      - GHSA-8985-cp8g-g88x medium
